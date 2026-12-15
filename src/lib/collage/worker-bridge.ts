@@ -82,7 +82,7 @@ export async function generateCollageWithWorker(
 
     // Strip File objects before sending to worker (they aren't needed and waste memory)
     const transferImages = images.map(
-      ({ id, bitmap, width, height, aspect, rotation, crop }) => ({
+      ({ id, bitmap, width, height, aspect, rotation, crop, caption }) => ({
         id,
         bitmap,
         width,
@@ -90,6 +90,7 @@ export async function generateCollageWithWorker(
         aspect,
         rotation,
         crop,
+        caption,
       }),
     );
 

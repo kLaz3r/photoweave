@@ -6,12 +6,12 @@
 import type { CollageConfig, ImageBlock, LoadedImage } from "./config";
 import type { FaceDetection } from "./face-detection";
 import { applyFaceMargin, mergeFaceDetections } from "./face-detection";
-import { colorHasAlpha, parseColorRGBA } from "./color-utils";
-import { masonryPack } from "./layouts/masonry";
-import { gridPack } from "./layouts/grid";
-import { scatteredPack } from "./layouts/scattered";
-import { centeredPack } from "./layouts/centered";
-import { spiralPack } from "./layouts/spiral";
+import {
+  colorHasAlpha,
+  isValidHexColor,
+  parseColorRGBA,
+} from "./color-utils";
+import { packLayout } from "./layouts";
 import { smartResize, trimBorders } from "./image-processing";
 import { drawImageWithShadow, drawImageSimple } from "./shadow";
 import { smartFaceCrop } from "./face-crop";
@@ -27,6 +27,15 @@ import {
   getImageRotation,
   transformFaceForRotation,
 } from "./image-transforms";
+import { findTemplate } from "./templates";
+import type { TemplateDefinition } from "./templates";
+import {
+  computeSlotImageOrder,
+  getHeaderHeight,
+  getNormalizedGaps,
+  resolveTemplateSlots,
+} from "./template-layouts";
+import { createSeededRandom, hashString } from "./random";
 
 // Dynamic import for face detection so workers don't pull in MediaPipe.
 let _detectFaces:
@@ -49,27 +58,6 @@ function previewDimensions(w: number, h: number): { w: number; h: number } {
   if (w <= maxDim && h <= maxDim) return { w, h };
   if (w > h) return { w: maxDim, h: Math.round((h / w) * maxDim) };
   return { w: Math.round((w / h) * maxDim), h: maxDim };
-}
-
-function packLayout(
-  canvasW: number,
-  canvasH: number,
-  spacing: number,
-  layoutStyle: CollageConfig["layoutStyle"],
-  imageDims: { width: number; height: number; aspect: number }[],
-): ImageBlock[] {
-  switch (layoutStyle) {
-    case "masonry":
-      return masonryPack(canvasW, canvasH, spacing, imageDims);
-    case "grid":
-      return gridPack(canvasW, canvasH, spacing, imageDims);
-    case "scattered":
-      return scatteredPack(canvasW, canvasH, spacing, imageDims);
-    case "centered":
-      return centeredPack(canvasW, canvasH, spacing, imageDims);
-    case "spiral":
-      return spiralPack(canvasW, canvasH, spacing, imageDims);
-  }
 }
 
 function needsFaces(config: CollageConfig): boolean {
@@ -285,6 +273,438 @@ async function prerenderImage(
   return await createImageBitmap(blockCanvas);
 }
 
+function roundedPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+): void {
+  const r = Math.max(0, Math.min(radius, Math.min(w, h) / 2));
+  ctx.beginPath();
+  if (r <= 0.5) {
+    ctx.rect(x, y, w, h);
+    return;
+  }
+  if (typeof ctx.roundRect === "function") {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function isDarkColor(hex: string): boolean {
+  const { r, g, b, a } = parseColorRGBA(hex);
+  if (a < 40) return false;
+  return 0.299 * r + 0.587 * g + 0.114 * b < 128;
+}
+
+function drawBackgroundTexture(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  config: CollageConfig,
+): void {
+  const texture = config.backgroundTexture;
+  if (texture === "none") return;
+  const dark = isDarkColor(config.backgroundColor);
+  const ink = dark ? "rgba(255,255,255,0.075)" : "rgba(0,0,0,0.06)";
+  const unit = Math.max(8, Math.round(Math.min(w, h) / 45));
+
+  ctx.save();
+  if (texture === "dots") {
+    ctx.fillStyle = ink;
+    const step = unit * 2;
+    for (let y = step / 2; y < h; y += step) {
+      const offset = (Math.round(y / step) % 2) * (step / 2);
+      for (let x = step / 2 + offset; x < w; x += step) {
+        ctx.beginPath();
+        ctx.arc(x, y, Math.max(1, unit * 0.18), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (texture === "grid") {
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = Math.max(1, unit * 0.04);
+    const step = unit * 2;
+    ctx.beginPath();
+    for (let x = step; x < w; x += step) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+    }
+    for (let y = step; y < h; y += step) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+    }
+    ctx.stroke();
+  } else {
+    // Paper: subtle speckles + fine fibres.
+    const rng = createSeededRandom(
+      hashString(`${config.backgroundColor}:${Math.round(w)}x${Math.round(h)}`),
+    );
+    const count = Math.min(1400, Math.max(150, Math.round((w * h) / 2400)));
+    ctx.fillStyle = ink;
+    for (let i = 0; i < count; i++) {
+      const x = rng() * w;
+      const y = rng() * h;
+      const len = unit * (0.2 + rng() * 0.7);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate((rng() - 0.5) * 0.7);
+      ctx.fillRect(0, 0, len, Math.max(1, unit * 0.045));
+      ctx.restore();
+    }
+    ctx.fillStyle = dark
+      ? "rgba(255,255,255,0.035)"
+      : "rgba(0,0,0,0.025)";
+    for (let i = 0; i < count / 3; i++) {
+      ctx.beginPath();
+      ctx.arc(rng() * w, rng() * h, 0.5 + rng() * 1.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawHeadline(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  aspect: number,
+  config: CollageConfig,
+  template: TemplateDefinition,
+): void {
+  const headline = config.headline.trim();
+  const subheadline = config.subheadline.trim();
+  if (!template.features.headline || (!headline && !subheadline)) return;
+  const headerNorm = getHeaderHeight(config, template, aspect);
+  if (headerNorm <= 0) return;
+  const gap = getNormalizedGaps(config.spacing, aspect);
+  const marginX = gap.x * w;
+  const bandTop = gap.y * h;
+  const bandH = headerNorm * h;
+  const maxWidth = Math.max(10, w - marginX * 2);
+  const dark = isDarkColor(config.backgroundColor);
+  const ink = dark ? "#FFFFFF" : "#1B1B1F";
+  const muted = dark ? "rgba(255,255,255,0.72)" : "rgba(27,27,31,0.68)";
+
+  const fitFont = (
+    text: string,
+    weight: string,
+    family: string,
+    maxSize: number,
+  ): number => {
+    let size = Math.max(8, Math.round(maxSize));
+    ctx.font = `${weight} ${size}px ${family}`;
+    const measured = ctx.measureText(text).width;
+    if (measured > maxWidth && measured > 0) {
+      size = Math.max(7, Math.floor(size * (maxWidth / measured)));
+    }
+    return size;
+  };
+
+  const serif = 'Georgia, "Times New Roman", serif';
+  const sans = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  if (headline && subheadline) {
+    const hSize = fitFont(headline, "700", serif, bandH * 0.42);
+    const sSize = fitFont(subheadline, "500", sans, bandH * 0.22);
+    ctx.fillStyle = ink;
+    ctx.font = `700 ${hSize}px ${serif}`;
+    ctx.fillText(headline, w / 2, bandTop + bandH * 0.38, maxWidth);
+    ctx.fillStyle = muted;
+    ctx.font = `500 ${sSize}px ${sans}`;
+    ctx.fillText(subheadline, w / 2, bandTop + bandH * 0.76, maxWidth);
+  } else {
+    const text = headline || subheadline;
+    const fontFamily = headline ? serif : sans;
+    const weight = headline ? "700" : "500";
+    const size = fitFont(text, weight, fontFamily, bandH * 0.5);
+    ctx.fillStyle = headline ? ink : muted;
+    ctx.font = `${weight} ${size}px ${fontFamily}`;
+    ctx.fillText(text, w / 2, bandTop + bandH / 2, maxWidth);
+  }
+  ctx.restore();
+}
+
+interface BlockMetrics {
+  content: { x: number; y: number; w: number; h: number };
+  framePx: number;
+  bottomBand: number;
+  radius: number;
+}
+
+function getBlockMetrics(
+  block: ImageBlock,
+  config: CollageConfig,
+  template: TemplateDefinition,
+): BlockMetrics {
+  const style = block.style ?? "photo";
+  const minDim = Math.max(1, Math.min(block.width, block.height));
+  const factor = style === "polaroid" ? 0.18 : 0.12;
+  let framePx = template.features.border
+    ? Math.round(minDim * (config.borderWidth / 100) * factor)
+    : 0;
+  framePx = Math.max(0, Math.min(framePx, Math.floor(minDim * 0.28)));
+
+  const radius =
+    template.features.cornerRadius && style !== "film"
+      ? Math.min(
+          Math.min(block.width, block.height) / 2,
+          minDim * (config.cornerRadius / 100) * 0.25,
+        )
+      : 0;
+
+  if (style === "polaroid") {
+    const frame = Math.max(3, framePx || Math.round(minDim * 0.03));
+    const bottomBand = Math.round(frame * 2.6);
+    return {
+      content: {
+        x: frame,
+        y: frame,
+        w: Math.max(1, block.width - frame * 2),
+        h: Math.max(1, block.height - frame - bottomBand),
+      },
+      framePx: frame,
+      bottomBand,
+      radius,
+    };
+  }
+
+  if (style === "film") {
+    const frame = Math.max(1, framePx || Math.round(minDim * 0.035));
+    return {
+      content: {
+        x: frame,
+        y: frame,
+        w: Math.max(1, block.width - frame * 2),
+        h: Math.max(1, block.height - frame * 2),
+      },
+      framePx: frame,
+      bottomBand: 0,
+      radius: 0,
+    };
+  }
+
+  return {
+    content: {
+      x: framePx,
+      y: framePx,
+      w: Math.max(1, block.width - framePx * 2),
+      h: Math.max(1, block.height - framePx * 2),
+    },
+    framePx,
+    bottomBand: 0,
+    radius,
+  };
+}
+
+function drawTemplateBlock(
+  ctx: CanvasRenderingContext2D,
+  bitmap: ImageBitmap,
+  block: ImageBlock,
+  photo: LoadedImage,
+  config: CollageConfig,
+  template: TemplateDefinition,
+  metrics: BlockMetrics,
+): void {
+  const style = block.style ?? "photo";
+  const w = block.width;
+  const h = block.height;
+  const minDim = Math.max(1, Math.min(w, h));
+  const frameColor = isValidHexColor(config.borderColor)
+    ? config.borderColor
+    : "#FFFFFF";
+  const rotation = ((block.rotation ?? 0) * Math.PI) / 180;
+  const cx = block.x + w / 2;
+  const cy = block.y + h / 2;
+  const radius = metrics.radius;
+  const hasCard = style === "polaroid" || style === "film" || metrics.framePx > 0;
+  const content = metrics.content;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(rotation);
+  ctx.translate(-w / 2, -h / 2);
+
+  // Drop shadow
+  if (config.applyShadow) {
+    const intensity = Math.max(0, Math.min(100, config.shadowIntensity)) / 100;
+    ctx.save();
+    ctx.shadowColor = `rgba(0,0,0,${0.18 + 0.4 * intensity})`;
+    ctx.shadowBlur = Math.max(2, minDim * (0.02 + 0.06 * intensity));
+    ctx.shadowOffsetX = Math.max(1, minDim * 0.01);
+    ctx.shadowOffsetY = Math.max(1, minDim * (0.014 + 0.018 * intensity));
+    if (hasCard) {
+      roundedPath(ctx, 0, 0, w, h, radius);
+      ctx.fillStyle = style === "photo" ? frameColor : frameColor;
+      ctx.fill();
+    } else {
+      roundedPath(ctx, 0, 0, w, h, radius);
+      ctx.clip();
+      ctx.drawImage(bitmap, content.x, content.y, content.w, content.h);
+    }
+    ctx.restore();
+  }
+
+  // Frame / card background
+  if (hasCard) {
+    roundedPath(ctx, 0, 0, w, h, radius);
+    ctx.fillStyle = frameColor;
+    ctx.fill();
+  }
+
+  // Image content
+  ctx.save();
+  const innerRadius =
+    style === "film"
+      ? 0
+      : metrics.framePx > 0 && style !== "polaroid"
+        ? Math.max(0, radius - metrics.framePx * 0.3)
+        : style === "polaroid"
+          ? Math.max(0, radius - metrics.framePx * 0.25)
+          : radius;
+  roundedPath(ctx, content.x, content.y, content.w, content.h, innerRadius);
+  ctx.clip();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(bitmap, content.x, content.y, content.w, content.h);
+  ctx.restore();
+
+  const darkFrame = isDarkColor(frameColor);
+
+  // Polaroid caption below the photo
+  if (style === "polaroid" && config.captionsEnabled) {
+    const caption = (photo.caption ?? "").trim();
+    if (caption) {
+      const bandCenterY = content.y + content.h + metrics.bottomBand / 2;
+      const fontSize = Math.max(
+        7,
+        Math.min(
+          Math.round(metrics.bottomBand * 0.34),
+          Math.round(content.h * 0.14),
+        ),
+      );
+      let size = fontSize;
+      const maxWidth = content.w * 0.92;
+      const fontFamily = 'Georgia, "Times New Roman", serif';
+      ctx.save();
+      ctx.font = `500 ${size}px ${fontFamily}`;
+      const measured = ctx.measureText(caption).width;
+      if (measured > maxWidth && measured > 0) {
+        size = Math.max(6, Math.floor(size * (maxWidth / measured)));
+      }
+      ctx.font = `500 ${size}px ${fontFamily}`;
+      ctx.fillStyle = darkFrame ? "#F5F5F5" : "#222222";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(caption, w / 2, bandCenterY, maxWidth);
+      ctx.restore();
+    }
+  }
+
+  // Film contact sheet numbering
+  if (
+    style === "film" &&
+    template.features.numbering &&
+    config.showNumbers
+  ) {
+    const number = String(block.slotNumber ?? block.imageIndex + 1);
+    const fontSize = Math.max(
+      7,
+      Math.round(Math.min(metrics.framePx * 0.75, content.h * 0.12)),
+    );
+    ctx.save();
+    ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillStyle = darkFrame ? "rgba(255,255,255,0.85)" : "rgba(20,20,20,0.85)";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(
+      number,
+      w - Math.max(2, metrics.framePx * 0.25),
+      h - Math.max(1, metrics.framePx * 0.12),
+    );
+    ctx.restore();
+  }
+
+  // Inline caption pill for non-polaroid templates that support captions
+  if (
+    style !== "polaroid" &&
+    template.features.captions &&
+    config.captionsEnabled
+  ) {
+    const caption = (photo.caption ?? "").trim();
+    if (caption) {
+      const fontSize = Math.max(7, Math.round(content.h * 0.075));
+      const padX = fontSize * 0.6;
+      const pillH = fontSize * 1.8;
+      const maxWidth = content.w * 0.86;
+      ctx.save();
+      ctx.font = `500 ${fontSize}px system-ui, sans-serif`;
+      const measured = Math.min(maxWidth, ctx.measureText(caption).width);
+      const pillW = measured + padX * 2;
+      const pillX = content.x + (content.w - pillW) / 2;
+      const pillY = content.y + content.h - pillH - content.h * 0.03;
+      roundedPath(ctx, pillX, pillY, pillW, pillH, pillH / 2);
+      ctx.fillStyle = "rgba(0,0,0,0.55)";
+      ctx.fill();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(caption, content.x + content.w / 2, pillY + pillH / 2, maxWidth);
+      ctx.restore();
+    }
+  }
+
+  // Scrapbook tape + stickers
+  if (template.features.decorations && config.decorations) {
+    const rng = createSeededRandom(
+      hashString(`${photo.id}:${block.slotNumber ?? block.imageIndex}`),
+    );
+    ctx.save();
+    // Tape strip across the top-left corner
+    ctx.translate(w * (0.18 + rng() * 0.08), -h * 0.005);
+    ctx.rotate(-0.45 + rng() * 0.2);
+    ctx.fillStyle = "rgba(255, 226, 140, 0.72)";
+    ctx.fillRect(-w * 0.12, 0, w * 0.24, Math.max(3, h * 0.075));
+    ctx.restore();
+
+    // Small circular sticker near bottom-right
+    if ((block.slotNumber ?? block.imageIndex) % 2 === 0) {
+      ctx.save();
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = ["#F59E0B", "#EC4899", "#14B8A6", "#8B5CF6"][
+        (block.slotNumber ?? block.imageIndex) % 4
+      ]!;
+      ctx.beginPath();
+      ctx.arc(
+        w - Math.max(4, w * 0.05),
+        h - Math.max(4, h * 0.06),
+        Math.max(3, Math.min(w, h) * 0.035),
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  ctx.restore();
+}
+
 /**
  * Render the collage onto an existing canvas (preview or full resolution).
  */
@@ -296,6 +716,10 @@ async function compositeOntoCanvas(
   onProgress?: (pct: number) => void,
 ): Promise<{ canvas: AnyCanvas; blocks: ImageBlock[] }> {
   const ctx = get2dContext(canvas);
+  // Use the configured target aspect so preview and full-resolution export
+  // resolve identical normalized template geometry.
+  const targetDims = effectiveDimensions(config);
+  const aspect = targetDims.w / Math.max(1, targetDims.h);
 
   // Background
   const rgba = parseColorRGBA(config.backgroundColor);
@@ -309,52 +733,126 @@ async function compositeOntoCanvas(
     ctx.fillStyle = config.backgroundColor;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
+  drawBackgroundTexture(ctx, canvas.width, canvas.height, config);
 
-  // Layout (use rotation-aware display dimensions)
-  const imageDims = images.map((img) => getDisplayDimensions(img));
+  const template = findTemplate(config.templateId);
+  let blocks: ImageBlock[];
 
-  const blocks = packLayout(
-    canvas.width,
-    canvas.height,
-    config.spacing,
-    config.layoutStyle,
-    imageDims,
-  );
+  if (template) {
+    const slots = resolveTemplateSlots(
+      template,
+      images.length,
+      aspect,
+      config,
+    );
+    const order = computeSlotImageOrder(
+      images,
+      slots.length,
+      template,
+      config,
+    );
+    blocks = slots.map((slot, index) => ({
+      x: Math.round(slot.x * canvas.width),
+      y: Math.round(slot.y * canvas.height),
+      width: Math.max(1, Math.round(slot.width * canvas.width)),
+      height: Math.max(1, Math.round(slot.height * canvas.height)),
+      imageIndex: order[index] ?? index,
+      rotation: slot.rotation,
+      zIndex: slot.zIndex,
+      style:
+        slot.style ??
+        (template.features.polaroid
+          ? "polaroid"
+          : template.features.film
+            ? "film"
+            : "photo"),
+      captionSlot: slot.captionSlot,
+      slotNumber: index + 1,
+    }));
+  } else {
+    // Legacy fallback for unknown template ids.
+    const imageDims = images.map((img) => getDisplayDimensions(img));
+    blocks = packLayout(
+      canvas.width,
+      canvas.height,
+      config.spacing,
+      config.layoutStyle,
+      imageDims,
+    );
+  }
+
   const spacingPx = spacingToPixels(canvas.width, canvas.height, config.spacing);
 
-  for (let i = 0; i < blocks.length; i++) {
-    const block = blocks[i];
-    if (!block) continue;
-    const srcImg = images[block.imageIndex] ?? images[0];
-    if (!srcImg) continue;
+  if (template) {
+    drawHeadline(ctx, canvas.width, canvas.height, aspect, config, template);
+    const sorted = [...blocks].sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
+    for (let i = 0; i < sorted.length; i++) {
+      const block = sorted[i]!;
+      const srcImg = images[block.imageIndex] ?? images[0];
+      if (!srcImg) continue;
+      onProgress?.(Math.round((i / Math.max(1, sorted.length)) * 90));
 
-    onProgress?.(Math.round((i / Math.max(1, blocks.length)) * 90));
-
-    const imgBitmap = await prerenderImage(srcImg, block, config, knownFaces);
-
-    if (config.applyShadow) {
-      drawImageWithShadow(
-        ctx,
-        imgBitmap,
-        block.x,
-        block.y,
-        block.width,
-        block.height,
-        spacingPx,
+      const metrics = getBlockMetrics(block, config, template);
+      const renderBlock: ImageBlock = {
+        ...block,
+        width: metrics.content.w,
+        height: metrics.content.h,
+      };
+      const imgBitmap = await prerenderImage(
+        srcImg,
+        renderBlock,
+        config,
+        knownFaces,
       );
-    } else {
-      drawImageSimple(
+      drawTemplateBlock(
         ctx,
         imgBitmap,
-        block.x,
-        block.y,
-        block.width,
-        block.height,
+        block,
+        srcImg,
+        config,
+        template,
+        metrics,
+      );
+      imgBitmap.close();
+      onProgress?.(
+        Math.round(((i + 1) / Math.max(1, sorted.length)) * 100),
       );
     }
+  } else {
+    for (let i = 0; i < blocks.length; i++) {
+      const block = blocks[i];
+      if (!block) continue;
+      const srcImg = images[block.imageIndex] ?? images[0];
+      if (!srcImg) continue;
 
-    imgBitmap.close();
-    onProgress?.(Math.round(((i + 1) / Math.max(1, blocks.length)) * 100));
+      onProgress?.(Math.round((i / Math.max(1, blocks.length)) * 90));
+
+      const imgBitmap = await prerenderImage(srcImg, block, config, knownFaces);
+
+      if (config.applyShadow) {
+        drawImageWithShadow(
+          ctx,
+          imgBitmap,
+          block.x,
+          block.y,
+          block.width,
+          block.height,
+          spacingPx,
+        );
+      } else {
+        drawImageSimple(
+          ctx,
+          imgBitmap,
+          block.x,
+          block.y,
+          block.width,
+          block.height,
+        );
+      }
+
+      imgBitmap.close();
+      onProgress?.(Math.round(((i + 1) / Math.max(1, blocks.length)) * 100));
+    }
   }
 
   // Text overlays go on top of the photo blocks.

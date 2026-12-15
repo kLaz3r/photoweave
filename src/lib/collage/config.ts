@@ -1,6 +1,16 @@
-export type LayoutStyle = "masonry" | "grid" | "scattered" | "centered" | "spiral";
+export type LayoutStyle =
+  | "masonry"
+  | "grid"
+  | "scattered"
+  | "centered"
+  | "spiral"
+  | "scrapbook"
+  | "editorial"
+  | "heart";
 export type OutputFormat = "jpeg" | "png";
 export type DimensionMode = "px" | "mm";
+export type BackgroundTexture = "none" | "paper" | "dots" | "grid";
+export type SlotStyle = "photo" | "polaroid" | "film";
 
 export interface TextOverlay {
   id: string;
@@ -20,16 +30,33 @@ export interface CollageConfig {
   dpi: number; // default 96, range 72–300
   dimensionMode: DimensionMode;
   layoutStyle: LayoutStyle;
+  /** Selected collage template id from the template library. */
+  templateId: string;
   spacing: number; // 0–100, default 40
   backgroundColor: string; // #RRGGBB or #RRGGBBAA, default '#FFFFFF'
+  backgroundTexture: BackgroundTexture;
   maintainAspectRatio: boolean;
   applyShadow: boolean;
+  shadowIntensity: number; // 0–100
+  borderWidth: number; // 0–100 relative frame thickness
+  borderColor: string;
+  cornerRadius: number; // 0–100 relative corner rounding
   outputFormat: OutputFormat;
   faceAwareCropping: boolean;
   faceMargin: number; // 0–0.3, default 0.08
   pretrimBorders: boolean;
   debugFaces: boolean;
   textOverlays: TextOverlay[];
+  /** Stable shuffle seed for rearranging photo-to-slot assignment. */
+  shuffleSeed: number;
+  headline: string;
+  subheadline: string;
+  heroImageId: string | null;
+  captionsEnabled: boolean;
+  showNumbers: boolean;
+  decorations: boolean;
+  centerPhoto: boolean;
+  mosaicText: string;
 }
 
 export interface ImageBlock {
@@ -38,6 +65,13 @@ export interface ImageBlock {
   width: number;
   height: number;
   imageIndex: number;
+  /** Clockwise rotation in degrees around the block center. */
+  rotation?: number;
+  zIndex?: number;
+  style?: SlotStyle;
+  /** Whether this slot is styled with a larger caption band. */
+  captionSlot?: boolean;
+  slotNumber?: number;
 }
 
 export type ImageRotation = 0 | 90 | 180 | 270;
@@ -59,6 +93,7 @@ export interface LoadedImage {
   file: File;
   rotation?: ImageRotation;
   crop?: ImageCrop;
+  caption?: string;
 }
 
 export const DEFAULT_COLLAGE_CONFIG: CollageConfig = {
@@ -69,14 +104,29 @@ export const DEFAULT_COLLAGE_CONFIG: CollageConfig = {
   dpi: 300,
   dimensionMode: "mm",
   layoutStyle: "masonry",
+  templateId: "masonry",
   spacing: 40,
   backgroundColor: "#FFFFFF",
+  backgroundTexture: "none",
   maintainAspectRatio: true,
   applyShadow: false,
+  shadowIntensity: 50,
+  borderWidth: 0,
+  borderColor: "#FFFFFF",
+  cornerRadius: 0,
   outputFormat: "jpeg",
   faceAwareCropping: false,
   faceMargin: 0.08,
   pretrimBorders: false,
   debugFaces: false,
   textOverlays: [],
+  shuffleSeed: 0,
+  headline: "",
+  subheadline: "",
+  heroImageId: null,
+  captionsEnabled: true,
+  showNumbers: false,
+  decorations: false,
+  centerPhoto: true,
+  mosaicText: "A",
 };

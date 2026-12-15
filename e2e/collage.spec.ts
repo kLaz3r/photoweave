@@ -29,11 +29,11 @@ test("collage editor: upload, layouts, remove/undo, export", async ({
   await page.waitForTimeout(500);
   await expect(preview).toBeVisible();
 
-  // Step 2: choose a layout
+  // Step 2: choose a template
   await page.getByRole("button", { name: "Continue to layout →" }).click();
-  await page.getByRole("button", { name: "Scattered" }).click();
+  await page.getByRole("button", { name: "Memory Wall" }).click();
   await page.waitForTimeout(700);
-  await page.getByRole("button", { name: "Centered" }).click();
+  await page.getByRole("button", { name: "Focus Layout" }).click();
   await page.waitForTimeout(700);
   await expect(preview).toBeVisible();
 
@@ -115,6 +115,135 @@ test("preview workspace: select, rotate, crop, zoom, swap, remove", async ({
   await expect(blocks).toHaveCount(2);
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(blocks).toHaveCount(3);
+
+  expect(runtimeErrors).toEqual([]);
+});
+
+test("template library: layout templates and format presets apply", async ({
+  page,
+}) => {
+  const runtimeErrors: string[] = [];
+  page.on("pageerror", (error) => runtimeErrors.push(error.message));
+
+  await page.goto("/collage");
+  await page.locator('input[type="file"]').last().setInputFiles(sampleImages);
+  await expect(page.getByAltText("Collage preview")).toBeVisible({
+    timeout: 20_000,
+  });
+
+  await page.getByRole("button", { name: "Continue to layout →" }).click();
+  const library = page.getByRole("region", {
+    name: /Template library/i,
+  });
+  await expect(
+    page.getByRole("heading", { name: /Template library/i }),
+  ).toBeVisible();
+  await expect(
+    library.getByRole("button", { name: "Classic 2×2" }),
+  ).toBeVisible();
+  await expect(
+    library.getByRole("button", { name: "Travel Memories" }),
+  ).toBeVisible();
+
+  await library.getByRole("button", { name: "Heart" }).click();
+  await expect(library.getByRole("button", { name: "Heart" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.waitForTimeout(500);
+
+  // Category filter + search
+  await library.getByRole("button", { name: "Shape-Based" }).click();
+  await expect(
+    library.getByRole("button", { name: "Number Mosaic" }),
+  ).toBeVisible();
+  await expect(
+    library.getByRole("button", { name: "Classic 2×2" }),
+  ).toHaveCount(0);
+  await library.getByRole("button", { name: "All", exact: true }).click();
+
+  // Automatic suggestions are shown after upload
+  await expect(
+    page.getByRole("heading", { name: /Suggested for \d+ photos/ }),
+  ).toBeVisible();
+
+  await library
+    .getByRole("searchbox", { name: "Search templates" })
+    .fill("Polaroid");
+  await expect(
+    library.getByRole("button", { name: /^Polaroid —/ }),
+  ).toBeVisible();
+  await expect(
+    library.getByRole("button", { name: "Classic 2×2" }),
+  ).toHaveCount(0);
+  await library
+    .getByRole("searchbox", { name: "Search templates" })
+    .fill("");
+  await library.getByRole("button", { name: "All", exact: true }).click();
+
+  await library.getByRole("button", { name: "Instagram Story" }).click();
+  await expect(
+    library.getByRole("button", { name: "Instagram Story" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "Continue to customize →" }).click();
+  await page.getByRole("button", { name: "Continue to export →" }).click();
+  await expect(page.getByText(/1080 × 1920 px/).first()).toBeVisible();
+
+  expect(runtimeErrors).toEqual([]);
+});
+
+test("shuffle rearranges photos and template-specific controls appear", async ({
+  page,
+}) => {
+  const runtimeErrors: string[] = [];
+  page.on("pageerror", (error) => runtimeErrors.push(error.message));
+
+  await page.goto("/collage");
+  await page.locator('input[type="file"]').last().setInputFiles(sampleImages);
+  await expect(page.getByAltText("Collage preview")).toBeVisible({
+    timeout: 20_000,
+  });
+  await page.getByRole("button", { name: "Continue to layout →" }).click();
+
+  const library = page.getByRole("region", { name: /Template library/i });
+  await library.getByRole("button", { name: /^Polaroid —/ }).click();
+  await page.waitForTimeout(700);
+
+  const blocks = page.locator('div[role="button"][aria-label^="Photo "]');
+  const before = await blocks.evaluateAll((els) =>
+    els.map((el) => el.getAttribute("aria-label")),
+  );
+  await page.getByRole("button", { name: "Shuffle", exact: true }).click();
+  await expect
+    .poll(async () => {
+      const after = await blocks.evaluateAll((els) =>
+        els.map((el) => el.getAttribute("aria-label")),
+      );
+      return JSON.stringify(after) !== JSON.stringify(before);
+    })
+    .toBe(true);
+  await expect(library.getByRole("button", { name: /^Polaroid —/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  await page.getByRole("button", { name: "Continue to customize →" }).click();
+  await expect(page.locator("#border-width-slider")).toBeVisible();
+  await expect(page.locator("#background-texture-select")).toBeVisible();
+  await expect(page.locator("#template-headline")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "← Back" }).click();
+  await library.getByRole("button", { name: /^Magazine —/ }).click();
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "Continue to customize →" }).click();
+  await expect(page.locator("#template-headline")).toBeVisible();
+  await expect(page.locator("#template-main-photo")).toBeVisible();
+  await page.locator("#template-headline").fill("Summer Memories");
+  await page.waitForTimeout(600);
+  await expect(page.locator("#template-headline")).toHaveValue(
+    "Summer Memories",
+  );
 
   expect(runtimeErrors).toEqual([]);
 });

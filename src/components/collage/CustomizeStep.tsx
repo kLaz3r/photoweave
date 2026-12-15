@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { CollageConfig } from "~/lib/collage/config";
+import type { BackgroundTexture, CollageConfig } from "~/lib/collage/config";
 import { isValidHexColor } from "~/lib/collage/color-utils";
+import { getTemplate } from "~/lib/collage/templates";
 import { TextOverlayEditor } from "./TextOverlayEditor";
 import { StepIntro } from "./StepIntro";
 import {
@@ -10,11 +11,22 @@ import {
   panelClass,
   primaryButtonClass,
   secondaryButtonClass,
+  selectClass,
 } from "./step-styles";
+
+const TEXTURE_OPTIONS: Array<{ value: BackgroundTexture; label: string }> = [
+  { value: "none", label: "None" },
+  { value: "paper", label: "Paper" },
+  { value: "dots", label: "Dots" },
+  { value: "grid", label: "Grid" },
+];
+
+const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 
 interface CustomizeStepProps {
   config: CollageConfig;
   updateConfig: (patch: Partial<CollageConfig>) => void;
+  imageOptions: Array<{ id: string; name: string }>;
   onFaceDetectorLoading: boolean;
   onFaceDetectorReady: boolean;
   onFaceDetectorError: string | null;
@@ -26,6 +38,7 @@ interface CustomizeStepProps {
 export function CustomizeStep({
   config,
   updateConfig,
+  imageOptions,
   onFaceDetectorLoading,
   onFaceDetectorReady,
   onFaceDetectorError,
@@ -39,12 +52,31 @@ export function CustomizeStep({
     setBgDraft(config.backgroundColor);
   }, [config.backgroundColor]);
 
+  const template = getTemplate(config.templateId);
+  const features = template.features;
+  const hasFeature = (...flags: unknown[]) =>
+    flags.some((flag) => Boolean(flag));
+  const showTemplateOptions = hasFeature(
+    features.headline,
+    features.heroPhoto,
+    features.mosaic,
+    features.captions,
+  );
+  const showFrameOptions = hasFeature(
+    features.border,
+    features.cornerRadius,
+    features.shadow,
+    features.decorations,
+    features.numbering,
+    features.centerPhoto,
+  );
+
   return (
     <div>
       <StepIntro
         number="03"
         title="Customize"
-        description="Adjust spacing, background, borders, shadows, text and cropping."
+        description={`Fine-tune ${template.name} — spacing, background, borders, shadows, captions, cropping and more.`}
       />
 
       <form className="space-y-4" onSubmit={(e) => e.preventDefault()}>
@@ -119,11 +151,321 @@ export function CustomizeStep({
                 className={`${inputClass} flex-1 font-mono text-sm`}
               />
             </div>
+            {features.backgroundTexture && (
+              <div className="mt-3">
+                <label
+                  htmlFor="background-texture-select"
+                  className="mb-1 block text-xs opacity-70"
+                >
+                  Background texture
+                </label>
+                <select
+                  id="background-texture-select"
+                  value={config.backgroundTexture}
+                  onChange={(e) =>
+                    updateConfig({
+                      backgroundTexture: e.target.value as BackgroundTexture,
+                    })
+                  }
+                  className={selectClass}
+                >
+                  {TEXTURE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <p className="mt-1 text-xs opacity-50">
               Use #RRGGBB or #RRGGBBAA (alpha) for transparent backgrounds.
             </p>
           </div>
         </div>
+
+        {/* Template-specific controls */}
+        {showTemplateOptions && (
+          <div className={`${panelClass} space-y-3`}>
+            <h3 className="text-sm font-medium opacity-85">
+              {template.name} options
+            </h3>
+
+            {features.headline && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="template-headline"
+                    className="mb-1 block text-xs opacity-70"
+                  >
+                    Title
+                  </label>
+                  <input
+                    id="template-headline"
+                    type="text"
+                    value={config.headline}
+                    placeholder="Add a title..."
+                    onChange={(e) =>
+                      updateConfig({ headline: e.target.value })
+                    }
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="template-subheadline"
+                    className="mb-1 block text-xs opacity-70"
+                  >
+                    Subtitle / date / location
+                  </label>
+                  <input
+                    id="template-subheadline"
+                    type="text"
+                    value={config.subheadline}
+                    placeholder="Optional subtitle..."
+                    onChange={(e) =>
+                      updateConfig({ subheadline: e.target.value })
+                    }
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+            )}
+
+            {features.heroPhoto && (
+              <div>
+                <label
+                  htmlFor="template-main-photo"
+                  className="mb-1 block text-xs opacity-70"
+                >
+                  Main photograph
+                </label>
+                <select
+                  id="template-main-photo"
+                  value={config.heroImageId ?? ""}
+                  onChange={(e) =>
+                    updateConfig({ heroImageId: e.target.value || null })
+                  }
+                  className={selectClass}
+                >
+                  <option value="">Default (first photo)</option>
+                  {imageOptions.map((image, index) => (
+                    <option key={image.id} value={image.id}>
+                      Photo {index + 1}: {image.name}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-xs opacity-50">
+                  You can also select a photo in the preview and choose
+                  &ldquo;Set as main&rdquo;.
+                </p>
+              </div>
+            )}
+
+            {features.mosaic && (
+              <div className="max-w-48">
+                <label
+                  htmlFor="template-mosaic-text"
+                  className="mb-1 block text-xs opacity-70"
+                >
+                  {features.mosaic === "number" ? "Number" : "Letter"}
+                </label>
+                <select
+                  id="template-mosaic-text"
+                  value={
+                    features.mosaic === "number"
+                      ? /^[0-9]$/.test(config.mosaicText)
+                        ? config.mosaicText
+                        : "5"
+                      : /^[A-Za-z]$/.test(config.mosaicText)
+                        ? config.mosaicText.toUpperCase()
+                        : "A"
+                  }
+                  onChange={(e) =>
+                    updateConfig({ mosaicText: e.target.value })
+                  }
+                  className={selectClass}
+                >
+                  {(features.mosaic === "number"
+                    ? "0123456789".split("")
+                    : ALPHABET
+                  ).map((char) => (
+                    <option key={char} value={char}>
+                      {char}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {features.captions && (
+              <div>
+                <label className="flex items-start gap-3 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={config.captionsEnabled}
+                    onChange={(e) =>
+                      updateConfig({ captionsEnabled: e.target.checked })
+                    }
+                    className="mt-0.5 h-4 w-4 accent-[color:var(--theme-accent)]"
+                  />
+                  <span>
+                    Show captions
+                    <span className="block text-xs opacity-50">
+                      Select a photo in the preview to type its caption.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Frame, corners, shadow and decorative options */}
+        {showFrameOptions && (
+            <div className={`${panelClass} space-y-4`}>
+              <h3 className="text-sm font-medium opacity-85">
+                Frame &amp; styling
+              </h3>
+
+              {features.border && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <div className="mb-1 flex items-center justify-between text-xs">
+                      <label htmlFor="border-width-slider" className="opacity-70">
+                        {features.polaroid ? "Frame thickness" : "Border thickness"}
+                      </label>
+                      <span className="opacity-50">{config.borderWidth}</span>
+                    </div>
+                    <input
+                      id="border-width-slider"
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={config.borderWidth}
+                      onChange={(e) =>
+                        updateConfig({ borderWidth: Number(e.target.value) })
+                      }
+                      className="w-full"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="border-color-input"
+                      className="mb-1 block text-xs opacity-70"
+                    >
+                      Border colour
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="border-color-input"
+                        type="color"
+                        value={
+                          isValidHexColor(config.borderColor)
+                            ? config.borderColor.slice(0, 7)
+                            : "#ffffff"
+                        }
+                        onChange={(e) =>
+                          updateConfig({ borderColor: e.target.value })
+                        }
+                        className="h-9 w-12 cursor-pointer rounded-lg border border-[color:color-mix(in_oklch,var(--theme-text)_20%,transparent)]"
+                      />
+                      <span className="font-mono text-xs opacity-60">
+                        {isValidHexColor(config.borderColor)
+                          ? config.borderColor.slice(0, 7)
+                          : "#ffffff"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {features.cornerRadius && (
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-xs">
+                    <label htmlFor="corner-radius-slider" className="opacity-70">
+                      Corner radius
+                    </label>
+                    <span className="opacity-50">{config.cornerRadius}</span>
+                  </div>
+                  <input
+                    id="corner-radius-slider"
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={config.cornerRadius}
+                    onChange={(e) =>
+                      updateConfig({ cornerRadius: Number(e.target.value) })
+                    }
+                    className="w-full"
+                  />
+                </div>
+              )}
+
+              {features.shadow && (
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-xs">
+                    <label htmlFor="shadow-intensity-slider" className="opacity-70">
+                      Shadow intensity
+                    </label>
+                    <span className="opacity-50">{config.shadowIntensity}</span>
+                  </div>
+                  <input
+                    id="shadow-intensity-slider"
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={config.shadowIntensity}
+                    onChange={(e) =>
+                      updateConfig({ shadowIntensity: Number(e.target.value) })
+                    }
+                    className="w-full"
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-x-5 gap-y-2">
+                {features.decorations && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={config.decorations}
+                      onChange={(e) =>
+                        updateConfig({ decorations: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-[color:var(--theme-accent)]"
+                    />
+                    Tape &amp; stickers
+                  </label>
+                )}
+                {features.numbering && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={config.showNumbers}
+                      onChange={(e) =>
+                        updateConfig({ showNumbers: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-[color:var(--theme-accent)]"
+                    />
+                    Frame numbers
+                  </label>
+                )}
+                {features.centerPhoto && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={config.centerPhoto}
+                      onChange={(e) =>
+                        updateConfig({ centerPhoto: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-[color:var(--theme-accent)]"
+                    />
+                    Central photograph
+                  </label>
+                )}
+              </div>
+            </div>
+          )}
 
         {/* Toggles */}
         <div className={`${panelClass} space-y-3`}>

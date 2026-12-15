@@ -78,7 +78,11 @@ function PreviewBlock({
         width: `${(block.width / canvasWidth) * 100}%`,
         height: `${(block.height / canvasHeight) * 100}%`,
         transform: CSS.Translate.toString(transform),
-        zIndex,
+        rotate:
+          block.rotation && Math.abs(block.rotation) > 0.01
+            ? `${block.rotation}deg`
+            : undefined,
+        zIndex: (block.zIndex ?? 0) + zIndex,
       }}
       {...attributes}
       {...listeners}

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CollageConfig } from "~/lib/collage/config";
+import { getTemplate } from "~/lib/collage/templates";
 import { useCollage } from "~/hooks/useCollage";
 import { useFaceDetector } from "~/hooks/useFaceDetector";
 import { CollageCanvas } from "~/components/collage/CollageCanvas";
@@ -50,6 +51,7 @@ export default function CollagePage() {
     swapImages,
     rotateImage,
     setImageCrop,
+    setImageCaption,
   } = useCollage();
 
   const {
@@ -82,6 +84,14 @@ export default function CollagePage() {
     },
     [config, setConfig],
   );
+
+  const activeTemplate = getTemplate(config.templateId);
+
+  const handleShuffle = useCallback(() => {
+    updateConfig({
+      shuffleSeed: config.shuffleSeed >= 99999 ? 1 : config.shuffleSeed + 1,
+    });
+  }, [config.shuffleSeed, updateConfig]);
 
   const addPhotosInputRef = useRef<HTMLInputElement>(null);
 
@@ -231,6 +241,46 @@ export default function CollagePage() {
                 <span className="mr-auto max-w-full truncate text-xs opacity-70">
                   Selected: <span className="font-medium opacity-90">{selectedImage.file.name}</span>
                 </span>
+                {activeTemplate.features.heroPhoto && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateConfig({ heroImageId: selectedImage.id })
+                    }
+                    disabled={config.heroImageId === selectedImage.id}
+                    className={[
+                      TOOLBAR_BUTTON_CLASS,
+                      config.heroImageId === selectedImage.id
+                        ? "border-[color:var(--theme-accent)] text-[color:var(--theme-accent)]"
+                        : "",
+                    ].join(" ")}
+                  >
+                    {config.heroImageId === selectedImage.id
+                      ? "Main photo ✓"
+                      : "Set as main"}
+                  </button>
+                )}
+                {activeTemplate.features.captions && (
+                  <input
+                    key={`${selectedImage.id}:${selectedImage.caption ?? ""}`}
+                    type="text"
+                    defaultValue={selectedImage.caption ?? ""}
+                    placeholder="Add caption..."
+                    aria-label="Photo caption"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    onBlur={(e) => {
+                      if (e.target.value !== (selectedImage.caption ?? "")) {
+                        setImageCaption(selectedImage.id, e.target.value);
+                      }
+                    }}
+                    className="w-36 rounded-full border border-current/20 bg-transparent px-3 py-1.5 text-xs outline-none focus:border-[color:var(--theme-accent)]"
+                  />
+                )}
                 <button
                   type="button"
                   aria-label="Rotate left"
@@ -395,6 +445,7 @@ export default function CollagePage() {
                 gridInfo={gridInfo}
                 onAddPhotos={handleAddPhotos}
                 onRemovePhotos={handleRemoveN}
+                onShuffle={handleShuffle}
                 onBack={() => setStep(1)}
                 onNext={() => setStep(3)}
               />
@@ -404,6 +455,10 @@ export default function CollagePage() {
               <CustomizeStep
                 config={config}
                 updateConfig={updateConfig}
+                imageOptions={images.map((img) => ({
+                  id: img.id,
+                  name: img.file.name,
+                }))}
                 onFaceDetectorLoading={faceLoading}
                 onFaceDetectorReady={faceReady}
                 onFaceDetectorError={faceError ? faceErrorMsg : null}

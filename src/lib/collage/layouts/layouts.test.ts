@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { centeredPack } from "./centered";
+import { editorialPack } from "./editorial";
 import { gridPack } from "./grid";
+import { heartPack } from "./heart";
 import { masonryPack } from "./masonry";
 import { scatteredPack } from "./scattered";
+import { scrapbookPack } from "./scrapbook";
 import { spiralPack } from "./spiral";
 import type { ImageBlock } from "../config";
 
@@ -70,5 +73,68 @@ describe("layout algorithms", () => {
   it("spiral covers every image", () => {
     const blocks = spiralPack(1920, 1080, 40, images);
     expectEveryImagePresent(blocks, images.length);
+  });
+
+  it("scrapbook covers every image deterministically without overlaps", () => {
+    const a = scrapbookPack(1920, 1080, 40, images);
+    const b = scrapbookPack(1920, 1080, 40, images);
+    expectEveryImagePresent(a, images.length);
+    expect(a).toEqual(b);
+    for (let i = 0; i < a.length; i++) {
+      for (let j = i + 1; j < a.length; j++) {
+        const first = a[i]!;
+        const second = a[j]!;
+        const overlaps =
+          first.x < second.x + second.width &&
+          first.x + first.width > second.x &&
+          first.y < second.y + second.height &&
+          first.y + first.height > second.y;
+        expect(overlaps).toBe(false);
+      }
+    }
+  });
+
+  it("editorial covers every image in landscape and portrait", () => {
+    for (const [w, h] of [
+      [1920, 1080],
+      [1080, 1920],
+      [1000, 1500],
+    ] as const) {
+      const blocks = editorialPack(w, h, 35, images);
+      expectEveryImagePresent(blocks, images.length);
+      for (const block of blocks) {
+        expect(block.x).toBeGreaterThanOrEqual(0);
+        expect(block.y).toBeGreaterThanOrEqual(0);
+        expect(block.x + block.width).toBeLessThanOrEqual(w + 1);
+        expect(block.y + block.height).toBeLessThanOrEqual(h + 1);
+      }
+    }
+  });
+
+  it("heart covers every image with unique positions inside the canvas", () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      width: 1200,
+      height: 800 + (i % 3) * 200,
+      aspect: 1200 / (800 + (i % 3) * 200),
+    }));
+    const blocks = heartPack(1080, 1080, 30, many);
+    expectEveryImagePresent(blocks, many.length);
+    const positions = new Set(
+      blocks.map((b) => `${String(b.x)},${String(b.y)}`),
+    );
+    expect(positions.size).toBe(blocks.length);
+    for (const block of blocks) {
+      expect(block.x).toBeGreaterThanOrEqual(0);
+      expect(block.y).toBeGreaterThanOrEqual(0);
+      expect(block.x + block.width).toBeLessThanOrEqual(1081);
+      expect(block.y + block.height).toBeLessThanOrEqual(1081);
+    }
+  });
+
+  it("heart handles 2 and 1 image edge cases", () => {
+    const one = heartPack(800, 800, 20, [images[0]!]);
+    expectEveryImagePresent(one, 1);
+    const two = heartPack(800, 800, 20, images.slice(0, 2));
+    expectEveryImagePresent(two, 2);
   });
 });

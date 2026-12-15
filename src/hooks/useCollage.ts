@@ -349,6 +349,19 @@ export function useCollage() {
     [pushAction],
   );
 
+  const setImageCaption = useCallback(
+    (imageId: string, caption: string) => {
+      if (!stateRef.current.images.some((img) => img.id === imageId)) return;
+      pushAction(stateRef.current);
+      setImages((prev) =>
+        prev.map((img) =>
+          img.id === imageId ? { ...img, caption } : img,
+        ),
+      );
+    },
+    [pushAction],
+  );
+
   const shuffleImages = useCallback(() => {
     pushAction(stateRef.current);
     setImages((prev) => {
@@ -470,6 +483,7 @@ export function useCollage() {
     swapImages,
     rotateImage,
     setImageCrop,
+    setImageCaption,
     shuffleImages,
     sortImagesChronologically,
     clearImages,
