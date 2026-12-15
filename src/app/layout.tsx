@@ -122,12 +122,6 @@ const websiteJsonLd = {
   },
 };
 
-// Analytics is production-only and can be overridden or disabled via env vars.
-const enableAnalytics = process.env.NODE_ENV === "production";
-const matomoUrl =
-  process.env.NEXT_PUBLIC_MATOMO_URL ?? "//matomo.stefann.duckdns.org/";
-const matomoSiteId = process.env.NEXT_PUBLIC_MATOMO_SITE_ID ?? "2";
-
 const righteous = Righteous({
   subsets: ["latin"],
   variable: "--font-righteous",
@@ -165,26 +159,6 @@ export default function RootLayout({
             __html: JSON.stringify(websiteJsonLd),
           }}
         />
-        {enableAnalytics && (
-          <Script
-            id="matomo-tracking"
-            strategy="afterInteractive"
-            dangerouslySetInnerHTML={{
-              __html: `
-                var _paq = window._paq = window._paq || [];
-                _paq.push(['trackPageView']);
-                _paq.push(['enableLinkTracking']);
-                (function() {
-                  var u=${JSON.stringify(matomoUrl)};
-                  _paq.push(['setTrackerUrl', u+'matomo.php']);
-                  _paq.push(['setSiteId', ${JSON.stringify(matomoSiteId)}]);
-                  var d=document, g=d.createElement('script'), s=d.getElementsByTagName('script')[0];
-                  g.async=true; g.src=u+'matomo.js'; s.parentNode.insertBefore(g,s);
-                })();
-              `,
-            }}
-          />
-        )}
       </head>
       <body className="font-body bg-background relative w-screen max-w-screen overflow-x-clip">
         <Toaster position="bottom-right" />

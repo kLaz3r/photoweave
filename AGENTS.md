@@ -12,7 +12,7 @@
 - **Test**: `pnpm test` (Vitest unit tests for layouts, color/dimension helpers, face-crop math)
 - **E2E smoke test**: `pnpm test:e2e` (Playwright; run `pnpm exec playwright install chromium` first)
 - **Build**: `pnpm build`
-- **Env**: Copy `.env.example` → `.env` if you need to override env vars. The app runs without a `.env` because `DATABASE_URL`/`NODE_ENV` have safe defaults in `src/env.js`; `SKIP_ENV_VALIDATION=1` skips env schema validation at build time (Docker, etc.). Matomo analytics is production-only and configurable via `NEXT_PUBLIC_MATOMO_URL` / `NEXT_PUBLIC_MATOMO_SITE_ID`.
+- **Env**: Copy `.env.example` → `.env` if you need to override env vars. The app runs without a `.env` because `DATABASE_URL`/`NODE_ENV` have safe defaults in `src/env.js`; `SKIP_ENV_VALIDATION=1` skips env schema validation at build time (Docker, etc.).
 
 ## Architecture
 

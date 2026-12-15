@@ -115,8 +115,16 @@ function HeroSection() {
             <Reveal delay={0.32} inView={false}>
               <ul className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-sm opacity-65">
                 <li className="flex items-center gap-1.5">
-                  <FiLock aria-hidden className="text-[color:var(--theme-accent)]" />
-                  Private by design
+                  <a
+                    href="#privacy"
+                    className="inline-flex items-center gap-1.5 underline-offset-4 transition-colors hover:text-[color:var(--theme-accent)] hover:underline"
+                  >
+                    <FiLock
+                      aria-hidden
+                      className="text-[color:var(--theme-accent)]"
+                    />
+                    Private by design
+                  </a>
                 </li>
                 <li className="flex items-center gap-1.5">
                   <FiCheck aria-hidden className="text-[color:var(--theme-accent)]" />
@@ -326,6 +334,172 @@ function HowItWorksSection() {
             </Reveal>
           ))}
         </div>
+      </div>
+    </section>
+  );
+}
+
+const PRIVACY_FAQS = [
+  {
+    question: "What happens to my photos?",
+    answer:
+      "When you add photos, they are decoded, cropped and rendered entirely inside your browser. They are never uploaded to PhotoWeave or any third-party server, and no account is required.",
+  },
+  {
+    question: "What happens when I close or refresh the browser?",
+    answer:
+      "Your selected photos and edits live only in temporary browser memory while the tab is open. Refreshing, closing the tab or leaving the page discards them — there is no cloud project or photo history to delete.",
+  },
+  {
+    question: "Is anything stored locally?",
+    answer:
+      "PhotoWeave does not save your photos, collages or editing history in browser storage. The only local data is your light/dark theme preference. There are no tracking scripts or advertising cookies.",
+  },
+  {
+    question: "Does face-aware cropping send my photos anywhere?",
+    answer:
+      "No. The MediaPipe face detector runtime and model are downloaded from a CDN the first time you enable face-aware cropping, then detection runs locally on your device. That feature needs an internet connection and WebGL; the rest of the editor works without it.",
+  },
+];
+
+function PrivacySection() {
+  return (
+    <section id="privacy" className="scroll-mt-24 py-14 sm:py-20">
+      <div className="container mx-auto px-4">
+        <Reveal>
+          <div className="relative overflow-hidden rounded-[32px] border border-[color:color-mix(in_oklch,var(--theme-text)_12%,transparent)] bg-[linear-gradient(135deg,color-mix(in_oklch,var(--theme-primary)_15%,transparent),color-mix(in_oklch,var(--theme-accent)_12%,transparent))] p-5 shadow-xl backdrop-blur-sm sm:p-10">
+            <div
+              aria-hidden
+              className="pointer-events-none absolute -top-24 -right-16 -z-10 h-72 w-72 rounded-full bg-[color:var(--theme-primary)]/20 blur-3xl"
+            />
+            <div className="grid items-center gap-8 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:gap-12">
+              <div>
+                <Eyebrow>Privacy by design</Eyebrow>
+                <h2 className="font-display text-4xl leading-tight sm:text-5xl">
+                  Your photos stay{" "}
+                  <span className="text-gradient">yours.</span>
+                </h2>
+                <p className="mt-4 text-lg leading-relaxed opacity-75">
+                  Photos are processed locally in your browser. You don&apos;t
+                  need to upload your personal memories to a server.
+                </p>
+                <ul className="mt-6 space-y-2.5 text-sm sm:text-base">
+                  <li className="flex items-center gap-2.5">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[color:var(--theme-accent)]/12 text-[color:var(--theme-accent)]">
+                      <FiCheck size={12} aria-hidden />
+                    </span>
+                    No photo uploads
+                  </li>
+                  <li className="flex items-center gap-2.5">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[color:var(--theme-accent)]/12 text-[color:var(--theme-accent)]">
+                      <FiCheck size={12} aria-hidden />
+                    </span>
+                    No account required
+                  </li>
+                  <li className="flex items-center gap-2.5">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[color:var(--theme-accent)]/12 text-[color:var(--theme-accent)]">
+                      <FiCheck size={12} aria-hidden />
+                    </span>
+                    No photo history stored
+                  </li>
+                </ul>
+                <a
+                  href="#privacy-faq"
+                  className="mt-6 inline-flex items-center gap-2 rounded-full border border-current/20 px-4 py-2 text-sm transition hover:bg-white/5"
+                >
+                  How your photos are handled
+                  <FiArrowRight aria-hidden />
+                </a>
+              </div>
+
+              <div className="preview-checkerboard flex items-center justify-center overflow-hidden rounded-[28px] border border-current/10 p-4 shadow-lg sm:p-6">
+                <div className="w-full rounded-2xl border border-current/10 bg-[color:color-mix(in_oklch,var(--theme-background)_90%,transparent)] p-4 shadow-xl backdrop-blur-sm sm:p-5">
+                  <div className="mb-4 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5" aria-hidden>
+                      <span className="h-2.5 w-2.5 rounded-full bg-red-400/80" />
+                      <span className="h-2.5 w-2.5 rounded-full bg-amber-400/80" />
+                      <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/80" />
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-current/10 px-2.5 py-1 text-[10px] font-medium opacity-75">
+                      <FiLock size={11} aria-hidden />
+                      On-device workspace
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="flex shrink-0 -space-x-3">
+                      {[
+                        "/samples/photo-2.webp",
+                        "/samples/photo-5.webp",
+                        "/samples/photo-8.webp",
+                      ].map((src) => (
+                        <span
+                          key={src}
+                          className="relative h-16 w-16 overflow-hidden rounded-xl border-2 border-white bg-white shadow sm:h-20 sm:w-20"
+                        >
+                          <Image
+                            src={src}
+                            alt=""
+                            fill
+                            sizes="80px"
+                            className="object-cover"
+                          />
+                        </span>
+                      ))}
+                    </div>
+                    <div className="flex shrink-0 flex-col items-center gap-1 text-[color:var(--theme-accent)]">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[color:var(--theme-accent)]/12">
+                        <FiShield size={19} aria-hidden />
+                      </span>
+                      <span className="text-[9px] font-semibold tracking-wide uppercase">
+                        Local
+                      </span>
+                    </div>
+                    <div className="relative aspect-[4/3] min-w-0 flex-1 overflow-hidden rounded-xl border border-current/10 bg-white shadow">
+                      <Image
+                        src="/examples/magazine.webp"
+                        alt="Collage rendered locally in the browser"
+                        fill
+                        sizes="(max-width: 1024px) 40vw, 280px"
+                        className="object-cover"
+                      />
+                    </div>
+                  </div>
+                  <div className="mt-3 flex items-center justify-between gap-2 text-[10px] opacity-55">
+                    <span>Your photos</span>
+                    <span>Processed in your browser</span>
+                    <span>Your download</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div
+              id="privacy-faq"
+              className="mt-8 grid scroll-mt-24 gap-3 border-t border-current/10 pt-6 md:grid-cols-2"
+            >
+              {PRIVACY_FAQS.map((item, index) => (
+                <details
+                  key={item.question}
+                  open={index === 0}
+                  className="group rounded-2xl border border-[color:color-mix(in_oklch,var(--theme-text)_12%,transparent)] bg-[color:color-mix(in_oklch,var(--theme-background)_68%,transparent)] p-4 backdrop-blur-sm [&_summary::-webkit-details-marker]:hidden"
+                >
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-medium">
+                    {item.question}
+                    <span
+                      className="text-lg leading-none opacity-50 transition-transform group-open:rotate-45"
+                      aria-hidden
+                    >
+                      +
+                    </span>
+                  </summary>
+                  <p className="mt-2 text-sm leading-relaxed opacity-65">
+                    {item.answer}
+                  </p>
+                </details>
+              ))}
+            </div>
+          </div>
+        </Reveal>
       </div>
     </section>
   );
@@ -631,6 +805,7 @@ export default function HomePage() {
       <HeroSection />
       <BeforeAfterSection />
       <HowItWorksSection />
+      <PrivacySection />
       <FeaturesSection />
       <ExamplesSection />
       <FinalCTASection />

@@ -321,6 +321,15 @@ test("landing and about pages render with navigation", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: /Three steps\. Zero design skills\./i }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: /Your photos stay yours\./i }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Photos are processed locally in your browser\./i),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/What happens when I close or refresh the browser\?/i),
+  ).toBeVisible();
   const heroCta = page.getByRole("link", { name: /Create your collage/i }).first();
   await expect(heroCta).toBeVisible();
   await heroCta.click();
