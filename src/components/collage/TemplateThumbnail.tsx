@@ -99,7 +99,7 @@ export function TemplateThumbnail({
   return (
     <svg
       viewBox={`0 0 ${width} ${height}`}
-      className="h-full w-auto max-w-full rounded-md shadow-sm"
+      className="h-full max-h-full w-auto max-w-full rounded-md shadow-sm"
       role="img"
       aria-label={`${template.name} layout preview`}
     >

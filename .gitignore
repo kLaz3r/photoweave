@@ -48,3 +48,5 @@ yarn-error.log*
 
 # idea files
 .idea
+# source photos used to generate homepage sample assets
+/sample_photos/

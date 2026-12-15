@@ -253,8 +253,22 @@ test("landing and about pages render with navigation", async ({ page }) => {
   page.on("pageerror", (error) => runtimeErrors.push(error.message));
 
   await page.goto("/");
-  await expect(page.getByRole("link", { name: "Start Weaving!" }).first()).toBeVisible();
-  await page.getByRole("link", { name: "Start Weaving!" }).first().click();
+  await expect(
+    page.getByRole("heading", {
+      name: /Your memories\. One beautiful collage\./i,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("slider", {
+      name: /Drag to compare individual photos/i,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: /Three steps\. Zero design skills\./i }),
+  ).toBeVisible();
+  const heroCta = page.getByRole("link", { name: /Create your collage/i }).first();
+  await expect(heroCta).toBeVisible();
+  await heroCta.click();
   await expect(page).toHaveURL(/\/collage$/);
 
   await page.goto("/about");
