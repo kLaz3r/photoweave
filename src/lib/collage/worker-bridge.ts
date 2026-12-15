@@ -4,7 +4,8 @@
  * Note: ImageBitmaps are copied (not transferred) to preserve them for preview.
  */
 import type { CollageConfig, LoadedImage } from "./config";
-import { generateCollage } from "./collage-generator";
+import type { FaceDetection } from "./face-detection";
+import { generateCollage, prepareFaces } from "./collage-generator";
 
 /** Load and return a new Worker instance. */
 function createWorker(): Worker | null {
@@ -21,32 +22,37 @@ function createWorker(): Worker | null {
  * Generate a collage using a Web Worker when available.
  * Falls back to synchronous main-thread execution.
  */
-export function generateCollageWithWorker(
+async function generateOnMainThread(
+  images: LoadedImage[],
+  config: CollageConfig,
+  onProgress: ((pct: number) => void) | undefined,
+  knownFaces: Record<string, FaceDetection[]>,
+): Promise<ImageBitmap> {
+  const canvas = await generateCollage(images, config, onProgress, knownFaces);
+  return createImageBitmap(canvas);
+}
+
+export async function generateCollageWithWorker(
   images: LoadedImage[],
   config: CollageConfig,
   onProgress?: (pct: number) => void,
 ): Promise<ImageBitmap> {
+  // MediaPipe can only run on the main thread, so detect faces up front and
+  // hand the boxes to the worker (or use them directly in the fallback path).
+  const knownFaces = await prepareFaces(images, config);
+
+  // Check for OffscreenCanvas support
+  if (typeof OffscreenCanvas === "undefined") {
+    return generateOnMainThread(images, config, onProgress, knownFaces);
+  }
+
+  const worker = createWorker();
+  if (!worker) {
+    // Worker creation failed — fallback to main thread
+    return generateOnMainThread(images, config, onProgress, knownFaces);
+  }
+
   return new Promise((resolve, reject) => {
-    // Check for OffscreenCanvas support
-    if (typeof OffscreenCanvas === "undefined") {
-      // Fallback: run on main thread
-      void generateCollage(images, config, onProgress)
-        .then((canvas) => createImageBitmap(canvas))
-        .then(resolve)
-        .catch(reject);
-      return;
-    }
-
-    const worker = createWorker();
-    if (!worker) {
-      // Worker creation failed — fallback to main thread
-      void generateCollage(images, config, onProgress)
-        .then((canvas) => createImageBitmap(canvas))
-        .then(resolve)
-        .catch(reject);
-      return;
-    }
-
     worker.onmessage = (
       e: MessageEvent<{
         type?: string;
@@ -70,25 +76,29 @@ export function generateCollageWithWorker(
     };
 
     worker.onerror = (err: ErrorEvent) => {
-      reject(new Error(err.message));
+      reject(new Error(err.message || "Collage worker failed"));
       worker.terminate();
     };
 
     // Strip File objects before sending to worker (they aren't needed and waste memory)
-    const transferImages = images.map(({ bitmap, width, height, aspect }) => ({
+    const transferImages = images.map(({ id, bitmap, width, height, aspect }) => ({
+      id,
       bitmap,
       width,
       height,
       aspect,
     }));
 
-    // Disable face detection in worker since MediaPipe doesn't support worker context
-    const workerConfig = {
-      ...config,
-      faceAwareCropping: false,
-      debugFaces: false,
-    };
-    worker.postMessage({ images: transferImages, config: workerConfig });
+    try {
+      worker.postMessage({
+        images: transferImages,
+        config,
+        facesByImageId: knownFaces,
+      });
+    } catch (err) {
+      worker.terminate();
+      reject(err instanceof Error ? err : new Error("Failed to start export"));
+    }
   });
 }
 

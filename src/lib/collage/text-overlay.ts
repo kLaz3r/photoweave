@@ -1,15 +1,10 @@
 import type { TextOverlay, ImageBlock } from "./config";
+import { parseColorRGBA } from "./color-utils";
+import { createSeededRandom, hashString } from "./random";
 
 function hexToRgba(hex: string, opacity: number): string {
-  const normalized = hex.startsWith("#") ? hex.slice(1) : hex;
-  const full =
-    normalized.length === 6
-      ? normalized + "ff"
-      : normalized.padEnd(8, "f");
-  const r = parseInt(full.slice(0, 2), 16);
-  const g = parseInt(full.slice(2, 4), 16);
-  const b = parseInt(full.slice(4, 6), 16);
-  return `rgba(${r},${g},${b},${opacity})`;
+  const { r, g, b, a } = parseColorRGBA(hex);
+  return `rgba(${r},${g},${b},${opacity * (a / 255)})`;
 }
 
 function findEmptyRegion(
@@ -19,6 +14,7 @@ function findEmptyRegion(
   textWidth: number,
   textHeight: number,
   margin: number,
+  rng: () => number,
 ): { x: number; y: number } | null {
   const candidates: Array<{ x: number; y: number }> = [];
 
@@ -81,10 +77,12 @@ function findEmptyRegion(
     }
   }
 
-  // Fallback: try random positions
+  // Fallback: deterministic pseudo-random positions (stable across preview/export).
+  const rangeX = Math.max(0, canvasW - textWidth - margin * 2);
+  const rangeY = Math.max(0, canvasH - textHeight - margin * 2);
   for (let attempt = 0; attempt < 50; attempt++) {
-    const rx = margin + Math.random() * (canvasW - textWidth - margin * 2);
-    const ry = margin + Math.random() * (canvasH - textHeight - margin * 2);
+    const rx = margin + rng() * rangeX;
+    const ry = margin + rng() * rangeY;
     if (!overlapsBlock(rx, ry, textWidth, textHeight)) {
       return { x: rx, y: ry };
     }
@@ -123,6 +121,9 @@ export function renderTextOverlays(
       continue;
     }
 
+    const rng = createSeededRandom(
+      hashString(`${overlay.id}:${overlay.text}:${overlay.rotation}`),
+    );
     const region = findEmptyRegion(
       blocks,
       canvasW,
@@ -130,6 +131,7 @@ export function renderTextOverlays(
       textWidth,
       textHeight,
       margin,
+      rng,
     );
 
     if (!region) {

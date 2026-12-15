@@ -20,11 +20,14 @@ export default function CollagePage() {
     progress,
     gridInfo,
     addImages,
+    replaceImages,
     removeImage,
+    removeImagesFromEnd,
     clearImages,
     shuffleImages,
     sortImagesChronologically,
     exportCollage,
+    refreshPreview,
     undo,
     redo,
     canUndo,
@@ -48,45 +51,63 @@ export default function CollagePage() {
 
   const handleRemoveN = useCallback(
     (count: number) => {
-      const currentImages = imagesRef.current;
-      for (let i = 0; i < count; i++) {
-        const idx = currentImages.length - 1 - i;
-        if (idx >= 0) removeImage(idx);
-      }
+      removeImagesFromEnd(count);
     },
-    [removeImage],
+    [removeImagesFromEnd],
   );
 
-  const imagesRef = useRef(images);
-  imagesRef.current = images;
+  // Reuse object URLs across reorders; only create/revoke for added/removed images.
+  const thumbUrlCacheRef = useRef(new Map<string, string>());
 
   const thumbnails = useMemo(() => {
-    const urls: Array<{ id: string; previewUrl: string }> = [];
-    for (let i = 0; i < images.length; i++) {
-      const img = images[i]!;
-      urls.push({
-        id: String(i),
-        previewUrl: URL.createObjectURL(img.file),
-      });
-    }
-    return urls;
+    return images.map((img) => {
+      let previewUrl = thumbUrlCacheRef.current.get(img.id);
+      if (!previewUrl) {
+        previewUrl = URL.createObjectURL(img.file);
+        thumbUrlCacheRef.current.set(img.id, previewUrl);
+      }
+      return {
+        id: img.id,
+        previewUrl,
+        size: img.file.size,
+      };
+    });
   }, [images]);
 
   useEffect(() => {
-    const currentUrls = thumbnails;
+    const ids = new Set(images.map((img) => img.id));
+    for (const [id, url] of thumbUrlCacheRef.current) {
+      if (!ids.has(id)) {
+        URL.revokeObjectURL(url);
+        thumbUrlCacheRef.current.delete(id);
+      }
+    }
+  }, [images]);
+
+  useEffect(() => {
+    const cache = thumbUrlCacheRef.current;
     return () => {
-      for (const t of currentUrls) URL.revokeObjectURL(t.previewUrl);
+      for (const url of cache.values()) URL.revokeObjectURL(url);
+      cache.clear();
     };
-  }, [thumbnails]);
+  }, []);
 
   const handleFiles = useCallback(
     (files: File[]) => void addImages(files),
     [addImages],
   );
 
+  const handleReplaceFiles = useCallback(
+    (files: File[]) => void replaceImages(files),
+    [replaceImages],
+  );
+
   const handleRemove = useCallback(
-    (id: string) => removeImage(Number(id)),
-    [removeImage],
+    (id: string) => {
+      const index = images.findIndex((img) => img.id === id);
+      if (index !== -1) removeImage(index);
+    },
+    [images, removeImage],
   );
 
   const handleReorder = useCallback(
@@ -136,6 +157,7 @@ export default function CollagePage() {
           <ImageUploader
             images={thumbnails}
             onFiles={handleFiles}
+            onReplace={handleReplaceFiles}
             onRemove={handleRemove}
             onClear={clearImages}
             onShuffle={shuffleImages}
@@ -240,9 +262,7 @@ export default function CollagePage() {
                 <button
                   type="button"
                   className="w-full rounded-full border border-current/20 px-4 py-2 text-sm transition hover:bg-white/5 sm:px-6 sm:py-3 sm:text-base"
-                  onClick={() => {
-                    setConfig({ ...config });
-                  }}
+                  onClick={refreshPreview}
                 >
                   Refresh Preview
                 </button>

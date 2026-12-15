@@ -6,7 +6,15 @@ export const env = createEnv({
    * Specify your server-side environment variables schema here. This way you can ensure the app
    * isn't built with invalid env vars.
    */
-  server: {},
+  server: {
+    DATABASE_URL: z
+      .string()
+      .url()
+      .default("postgresql://postgres:password@localhost:5432/photoweave"),
+    NODE_ENV: z
+      .enum(["development", "production", "test"])
+      .default("development"),
+  },
 
   /**
    * Specify your client-side environment variables schema here. This way you can ensure the app
@@ -21,7 +29,10 @@ export const env = createEnv({
    * You can't destruct `process.env` as a regular object in the Next.js edge runtimes (e.g.
    * middlewares) or client-side so we need to destruct manually.
    */
-  runtimeEnv: {},
+  runtimeEnv: {
+    DATABASE_URL: process.env.DATABASE_URL,
+    NODE_ENV: process.env.NODE_ENV,
+  },
   /**
    * Run `build` or `dev` with `SKIP_ENV_VALIDATION` to skip env validation. This is especially
    * useful for Docker builds.

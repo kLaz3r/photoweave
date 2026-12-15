@@ -1,59 +1,25 @@
-"use client";
-
-import { cubicBezier } from "motion";
-import { motion } from "motion/react";
 import Link from "next/link";
 import { FaGithub, FaGlobe, FaLinkedin } from "react-icons/fa";
 
-const easeOutExpo = cubicBezier(0.22, 1, 0.36, 1);
-
-const staggerContainer = {
-  hidden: { opacity: 0 },
-  show: {
-    opacity: 1,
-    transition: { staggerChildren: 0.12, delayChildren: 0.12 },
-  },
-};
-
-const fadeUpChild = {
-  hidden: { opacity: 0, y: 16 },
-  show: {
-    opacity: 1,
-    y: 0,
-    transition: { duration: 0.7, ease: easeOutExpo },
-  },
-};
+const CONTACT_CARD_CLASS =
+  "bg-background/50 hover:border-accent/30 rounded-2xl border border-white/10 p-8 backdrop-blur-sm transition-all duration-300 hover:-translate-y-1 hover:scale-[1.03]";
 
 export default function AboutPage() {
   return (
     <main className="text-text relative flex min-h-screen w-screen max-w-screen flex-col items-center justify-center">
       <div className="container mx-auto mt-[100px] px-4 py-20 sm:px-6">
-        <motion.div
-          className="mx-auto max-w-4xl"
-          initial="hidden"
-          animate="show"
-          variants={staggerContainer}
-        >
+        <div className="mx-auto max-w-4xl">
           {/* Page Title */}
-          <motion.h1
-            className="font-display mb-8 text-center text-5xl md:text-7xl"
-            variants={fadeUpChild}
-          >
+          <h1 className="font-display animate-fade-up mb-8 text-center text-5xl md:text-7xl">
             About <span className="text-gradient">PhotoWeave</span>
-          </motion.h1>
+          </h1>
 
           {/* About the Application Section */}
-          <motion.section className="mb-16" variants={fadeUpChild}>
-            <motion.h2
-              className="font-display text-primary mb-6 text-3xl md:text-4xl"
-              variants={fadeUpChild}
-            >
+          <section className="mb-16">
+            <h2 className="font-display text-primary mb-6 text-3xl md:text-4xl">
               The application
-            </motion.h2>
-            <motion.div
-              className="prose prose-lg text-text max-w-none"
-              variants={fadeUpChild}
-            >
+            </h2>
+            <div className="prose prose-lg text-text max-w-none">
               <p className="mb-6 text-lg leading-relaxed md:text-xl">
                 This is PhotoWeave, a simple, automatic collage generator. We
                 use Face Detection algorithms to crop the photos to fit in the
@@ -69,21 +35,15 @@ export default function AboutPage() {
                 different due to rounding errors in the packing algorithm due to
                 the low resolution.
               </p>
-            </motion.div>
-          </motion.section>
+            </div>
+          </section>
 
           {/* About the Developer Section */}
-          <motion.section className="mb-16" variants={fadeUpChild}>
-            <motion.h2
-              className="font-display text-primary mb-6 text-3xl md:text-4xl"
-              variants={fadeUpChild}
-            >
+          <section className="mb-16">
+            <h2 className="font-display text-primary mb-6 text-3xl md:text-4xl">
               The developer
-            </motion.h2>
-            <motion.div
-              className="prose prose-lg text-text max-w-none"
-              variants={fadeUpChild}
-            >
+            </h2>
+            <div className="prose prose-lg text-text max-w-none">
               <p className="mb-6 text-lg leading-relaxed md:text-xl">
                 Hello, I am Stefan, a fresh computer science graduate with a
                 knack for design and web development, and generally everything
@@ -96,27 +56,16 @@ export default function AboutPage() {
                 and properly develop a real app, so if you have any feedback,
                 feel free to contact me on any of the following platforms:
               </p>
-            </motion.div>
-          </motion.section>
+            </div>
+          </section>
 
           {/* Contact Section */}
-          <motion.section variants={fadeUpChild}>
-            <motion.h3
-              className="font-display text-accent mb-8 text-2xl md:text-3xl"
-              variants={fadeUpChild}
-            >
+          <section>
+            <h3 className="font-display text-accent mb-8 text-2xl md:text-3xl">
               Contact me
-            </motion.h3>
-            <motion.div
-              className="grid grid-cols-1 gap-8 md:grid-cols-3"
-              variants={staggerContainer}
-            >
-              <motion.div
-                className="bg-background/50 hover:border-accent/30 rounded-2xl border border-white/10 p-8 backdrop-blur-sm transition-all duration-300"
-                variants={fadeUpChild}
-                whileHover={{ y: -4, scale: 1.05 }}
-                transition={{ type: "spring", stiffness: 400, damping: 30 }}
-              >
+            </h3>
+            <div className="grid grid-cols-1 gap-8 md:grid-cols-3">
+              <div className={CONTACT_CARD_CLASS}>
                 <Link
                   href="https://www.linkedin.com/in/stefan-nasturas/"
                   target="_blank"
@@ -133,14 +82,9 @@ export default function AboutPage() {
                     stefan-nasturas
                   </p>
                 </Link>
-              </motion.div>
+              </div>
 
-              <motion.div
-                className="bg-background/50 hover:border-accent/30 rounded-2xl border border-white/10 p-8 backdrop-blur-sm transition-all duration-300"
-                variants={fadeUpChild}
-                whileHover={{ y: -4, scale: 1.05 }}
-                transition={{ type: "spring", stiffness: 400, damping: 30 }}
-              >
+              <div className={CONTACT_CARD_CLASS}>
                 <Link
                   href="https://github.com/kLaz3r"
                   target="_blank"
@@ -153,14 +97,9 @@ export default function AboutPage() {
                   <h4 className="font-display text-primary text-xl">GitHub</h4>
                   <p className="text-accent text-sm opacity-80">kLaz3r</p>
                 </Link>
-              </motion.div>
+              </div>
 
-              <motion.div
-                className="bg-background/50 hover:border-accent/30 rounded-2xl border border-white/10 p-8 backdrop-blur-sm transition-all duration-300"
-                variants={fadeUpChild}
-                whileHover={{ y: -4, scale: 1.05 }}
-                transition={{ type: "spring", stiffness: 400, damping: 30 }}
-              >
+              <div className={CONTACT_CARD_CLASS}>
                 <Link
                   href="https://www.stefannasturas.com/"
                   target="_blank"
@@ -177,10 +116,10 @@ export default function AboutPage() {
                     stefannasturas.com
                   </p>
                 </Link>
-              </motion.div>
-            </motion.div>
-          </motion.section>
-        </motion.div>
+              </div>
+            </div>
+          </section>
+        </div>
       </div>
     </main>
   );

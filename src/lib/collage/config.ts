@@ -41,6 +41,8 @@ export interface ImageBlock {
 }
 
 export interface LoadedImage {
+  /** Stable identifier used for React keys and face-detection caches. */
+  id: string;
   bitmap: ImageBitmap;
   width: number;
   height: number;

@@ -1,6 +1,10 @@
 /**
- * Face-aware smart crop. Port of Python _smart_face_crop (lines 1451–1565).
+ * Face-aware smart crop: uses the largest crop rectangle with the target
+ * aspect ratio that fits in the source image, shifted so detected faces are
+ * centered as much as bounds allow. Works in pixels on both canvas types.
  */
+import { createCanvas, get2dContext } from "./canvas-utils";
+import type { AnyCanvas } from "./canvas-utils";
 
 export interface FaceDetection {
   x1: number;
@@ -10,125 +14,95 @@ export interface FaceDetection {
   score: number;
 }
 
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+export interface FaceCropRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 /**
- * Returns an HTMLCanvasElement cropped to targetW×targetH,
- * with the detected faces well-centered. Returns null if no
- * face data provided or crop is impossible.
+ * Compute the source-pixel crop rectangle for a target aspect ratio, shifted
+ * to center the detected faces while staying inside the source bounds.
  */
+export function computeFaceCropRect(
+  srcW: number,
+  srcH: number,
+  targetW: number,
+  targetH: number,
+  faces: FaceDetection[],
+): FaceCropRect | null {
+  if (!faces.length || srcW <= 0 || srcH <= 0) return null;
+
+  const targetAspect =
+    Math.max(1, Math.round(targetW)) / Math.max(1, Math.round(targetH));
+
+  // Largest crop window with the target aspect ratio that fits in the source.
+  let cropW = srcW;
+  let cropH = srcH;
+  if (srcW / srcH > targetAspect) {
+    cropW = srcH * targetAspect;
+  } else {
+    cropH = srcW / targetAspect;
+  }
+
+  // Focal point: center of the single face, or of the bounding box of all faces.
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const face of faces) {
+    if (face.x1 < minX) minX = face.x1;
+    if (face.y1 < minY) minY = face.y1;
+    if (face.x2 > maxX) maxX = face.x2;
+    if (face.y2 > maxY) maxY = face.y2;
+  }
+  const focusX = (minX + maxX) / 2;
+  const focusY = (minY + maxY) / 2;
+
+  return {
+    left: clamp(focusX - cropW / 2, 0, Math.max(0, srcW - cropW)),
+    top: clamp(focusY - cropH / 2, 0, Math.max(0, srcH - cropH)),
+    width: cropW,
+    height: cropH,
+  };
+}
+
 export function smartFaceCrop(
-  source: HTMLCanvasElement | ImageBitmap | OffscreenCanvas,
+  source: AnyCanvas | ImageBitmap,
   faces: FaceDetection[],
   targetW: number,
   targetH: number,
-): OffscreenCanvas | null {
-  if (!faces.length) return null;
+): OffscreenCanvas | HTMLCanvasElement | null {
+  const rect = computeFaceCropRect(
+    source.width,
+    source.height,
+    targetW,
+    targetH,
+    faces,
+  );
+  if (!rect) return null;
 
-  const srcW = source.width;
-  const srcH = source.height;
-  if (srcW === 0 || srcH === 0) return null;
-
-  const result = new OffscreenCanvas(Math.max(1, targetW), Math.max(1, targetH));
-  result.width = Math.max(1, targetW);
-  result.height = Math.max(1, targetH);
-  const ctx = result.getContext("2d")!;
-
-  let cropLeft = 0;
-  let cropTop = 0;
-
-  if (faces.length === 1) {
-    // Single face: center on face
-    const { x1, y1, x2, y2 } = faces[0]!;
-    const faceCenterX = (x1 + x2) / 2;
-    const faceCenterY = (y1 + y2) / 2;
-
-    cropLeft = Math.max(0, faceCenterX - targetW / 2);
-    cropTop = Math.max(0, faceCenterY - targetH / 2);
-
-    // Clamp to image bounds
-    if (cropLeft + targetW > srcW) {
-      cropLeft = Math.max(0, srcW - targetW);
-    }
-    if (cropTop + targetH > srcH) {
-      cropTop = Math.max(0, srcH - targetH);
-    }
-  } else {
-    // Multiple faces: bounding box of all faces + padding
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (const f of faces) {
-      if (f.x1 < minX) minX = f.x1;
-      if (f.y1 < minY) minY = f.y1;
-      if (f.x2 > maxX) maxX = f.x2;
-      if (f.y2 > maxY) maxY = f.y2;
-    }
-
-    const faceAreaW = maxX - minX;
-    const faceAreaH = maxY - minY;
-    const padX = Math.max(faceAreaW * 0.2, targetW * 0.1);
-    const padY = Math.max(faceAreaH * 0.2, targetH * 0.1);
-
-    let curLeft = Math.max(0, minX - padX);
-    let curTop = Math.max(0, minY - padY);
-    let curRight = Math.min(srcW, maxX + padX);
-    let curBottom = Math.min(srcH, maxY + padY);
-
-    let curW = curRight - curLeft;
-    let curH = curBottom - curTop;
-
-    // Expand to target aspect if needed
-    const targetAspect = targetW / targetH;
-    if (curW / curH > targetAspect) {
-      // Too wide, expand height or crop width
-      const newH = curW / targetAspect;
-      if (newH <= srcH) {
-        const dy = Math.max(0, (newH - curH) / 2);
-        curTop = Math.max(0, curTop - dy);
-        curBottom = Math.min(srcH, curTop + newH);
-        curW = curRight - curLeft;
-        curH = curBottom - curTop;
-      } else {
-        const newW = curH * targetAspect;
-        curLeft = Math.max(0, curLeft + (curW - newW) / 2);
-        curRight = curLeft + newW;
-        curW = curRight - curLeft;
-      }
-    } else {
-      // Too tall, expand width or crop height
-      const newW = curH * targetAspect;
-      if (newW <= srcW) {
-        const dx = Math.max(0, (newW - curW) / 2);
-        curLeft = Math.max(0, curLeft - dx);
-        curRight = Math.min(srcW, curLeft + newW);
-        curW = curRight - curLeft;
-        curH = curBottom - curTop;
-      } else {
-        curTop = Math.max(0, curTop + (curH - curW / targetAspect) / 2);
-        curBottom = curTop + curW / targetAspect;
-        curH = curBottom - curTop;
-      }
-    }
-
-    cropLeft = Math.max(0, Math.min(curLeft, srcW - targetW));
-    cropTop = Math.max(0, Math.min(curTop, srcH - targetH));
-  }
-
-  // Clamp to valid bounds
-  cropLeft = Math.max(0, Math.min(cropLeft, srcW - targetW));
-  cropTop = Math.max(0, Math.min(cropTop, srcH - targetH));
+  const outW = Math.max(1, Math.round(targetW));
+  const outH = Math.max(1, Math.round(targetH));
+  const result = createCanvas(outW, outH);
+  const ctx = get2dContext(result);
 
   ctx.drawImage(
     source,
-    cropLeft,
-    cropTop,
-    Math.min(targetW, srcW - cropLeft),
-    Math.min(targetH, srcH - cropTop),
+    rect.left,
+    rect.top,
+    rect.width,
+    rect.height,
     0,
     0,
-    targetW,
-    targetH,
+    outW,
+    outH,
   );
 
-  return result;
+  return result as OffscreenCanvas | HTMLCanvasElement;
 }

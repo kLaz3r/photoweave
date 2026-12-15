@@ -20,8 +20,9 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 
 interface ImageUploaderProps {
-  images: Array<{ previewUrl: string; id: string }>;
+  images: Array<{ previewUrl: string; id: string; size?: number }>;
   onFiles: (files: File[]) => void;
+  onReplace: (files: File[]) => void;
   onRemove: (id: string) => void;
   onClear: () => void;
   onShuffle: () => void;
@@ -107,6 +108,7 @@ function SortableThumbnail({
 export const ImageUploader = memo(function ImageUploader({
   images,
   onFiles,
+  onReplace,
   onRemove,
   onClear,
   onShuffle,
@@ -150,7 +152,12 @@ export const ImageUploader = memo(function ImageUploader({
 
   const handlePickFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
-    if (files.length) onFiles(files);
+    const append = appendModeRef.current;
+    appendModeRef.current = false;
+    if (files.length) {
+      if (append) onFiles(files);
+      else onReplace(files);
+    }
     e.target.value = "";
   };
 
@@ -180,7 +187,8 @@ export const ImageUploader = memo(function ImageUploader({
     [images, onReorder],
   );
 
-  const totalMB = images.length > 0 ? images.length * 0.5 : 0;
+  const totalBytes = images.reduce((sum, img) => sum + (img.size ?? 0), 0);
+  const totalMB = totalBytes / (1024 * 1024);
   const sortableIds = images.map((img) => img.id);
 
   return (
@@ -240,7 +248,7 @@ export const ImageUploader = memo(function ImageUploader({
       {/* Stats */}
       <div className="text-sm opacity-70">
         <p>{images.length} Files</p>
-        <p>~{totalMB.toFixed(0)} MB</p>
+        <p>{totalMB.toFixed(1)} MB</p>
       </div>
 
       {/* Thumbnails */}

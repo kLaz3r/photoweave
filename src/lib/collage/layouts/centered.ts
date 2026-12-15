@@ -1,4 +1,5 @@
 import type { ImageBlock } from "../config";
+import { createSeededRandom } from "../random";
 
 function spacingPxFn(
   canvasWidth: number,
@@ -101,20 +102,18 @@ export function centeredPack(
       const px = cx + Math.cos(angle) * ringRadius - w / 2;
       const py = cy + Math.sin(angle) * ringRadius - h / 2;
 
-      if (
-        px >= spacingPx &&
-        py >= spacingPx &&
-        px + w <= canvasWidth - spacingPx &&
-        py + h <= canvasHeight - spacingPx
-      ) {
-        blocks.push({
-          x: Math.round(px),
-          y: Math.round(py),
-          width: Math.round(w),
-          height: Math.round(h),
-          imageIndex: photoIndex,
-        });
-      }
+      // Clamp into bounds instead of dropping the photo when a ring overflows.
+      blocks.push({
+        x: Math.round(
+          Math.max(spacingPx, Math.min(canvasWidth - w - spacingPx, px)),
+        ),
+        y: Math.round(
+          Math.max(spacingPx, Math.min(canvasHeight - h - spacingPx, py)),
+        ),
+        width: Math.round(w),
+        height: Math.round(h),
+        imageIndex: photoIndex,
+      });
 
       photoIndex++;
       if (photoIndex >= images.length) break;
@@ -123,6 +122,8 @@ export function centeredPack(
     if (photoIndex >= images.length) break;
   }
 
+  // Deterministic fallback for any photo not handled by the ring pass.
+  const rng = createSeededRandom(0xc0ffee ^ images.length);
   for (let i = photoIndex; i < images.length; i++) {
     const size = heroMax * 0.18;
     const img = images[i];
@@ -137,8 +138,8 @@ export function centeredPack(
       w = size * ratio;
     }
 
-    const angle = Math.random() * Math.PI * 2;
-    const r = maxRadius * (0.6 + Math.random() * 0.4);
+    const angle = rng() * Math.PI * 2;
+    const r = maxRadius * (0.6 + rng() * 0.4);
     const px = cx + Math.cos(angle) * r - w / 2;
     const py = cy + Math.sin(angle) * r - h / 2;
 

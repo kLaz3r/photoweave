@@ -1,4 +1,5 @@
 import type { ImageBlock } from "../config";
+import { createSeededRandom } from "../random";
 
 function spacingPxFn(
   canvasWidth: number,
@@ -56,6 +57,8 @@ export function scatteredPack(
 
   const placed: Placed[] = [];
   const blocks: ImageBlock[] = [];
+  // Seeded so preview and export place photos identically.
+  const rng = createSeededRandom(0x9e3779b9 ^ images.length);
 
   for (let i = 0; i < images.length; i++) {
     const img = images[i]!;
@@ -70,17 +73,20 @@ export function scatteredPack(
       w = avgSize * img.aspect;
     }
 
+    // Keep the box inside the drawable area on very small canvases.
+    w = Math.min(w, Math.max(1, canvasWidth - margin * 2));
+    h = Math.min(h, Math.max(1, canvasHeight - margin * 2));
+
     const maxTries = 200;
     let bestX = margin;
     let bestY = margin;
     let bestOverlap = Infinity;
-    let foundSpot = false;
 
     for (let t = 0; t < maxTries; t++) {
-      const candidateX =
-        margin + Math.random() * (canvasWidth - w - margin * 2);
-      const candidateY =
-        margin + Math.random() * (canvasHeight - h - margin * 2);
+      const rangeX = Math.max(0, canvasWidth - w - margin * 2);
+      const rangeY = Math.max(0, canvasHeight - h - margin * 2);
+      const candidateX = margin + rng() * rangeX;
+      const candidateY = margin + rng() * rangeY;
 
       let overlapCount = 0;
 
@@ -100,7 +106,6 @@ export function scatteredPack(
         bestX = candidateX;
         bestY = candidateY;
         bestOverlap = 0;
-        foundSpot = true;
         break;
       }
 
@@ -111,16 +116,15 @@ export function scatteredPack(
       }
     }
 
-    if (foundSpot) {
-      placed.push({ x: bestX, y: bestY, w, h });
-      blocks.push({
-        x: Math.round(bestX),
-        y: Math.round(bestY),
-        width: Math.round(w),
-        height: Math.round(h),
-        imageIndex: i,
-      });
-    }
+    // Always place every image, even if the best spot overlaps slightly.
+    placed.push({ x: bestX, y: bestY, w, h });
+    blocks.push({
+      x: Math.round(bestX),
+      y: Math.round(bestY),
+      width: Math.round(w),
+      height: Math.round(h),
+      imageIndex: i,
+    });
   }
 
   return blocks;

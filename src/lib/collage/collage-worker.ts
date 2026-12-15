@@ -5,18 +5,25 @@
  */
 import { generateCollage } from "./collage-generator";
 import type { CollageConfig, LoadedImage } from "./config";
+import type { FaceDetection } from "./face-detection";
 
 interface WorkerInput {
   images: LoadedImage[];
   config: CollageConfig;
+  facesByImageId?: Record<string, FaceDetection[]>;
 }
 
 self.onmessage = async (e: MessageEvent<WorkerInput>) => {
-  const { images, config } = e.data;
+  const { images, config, facesByImageId } = e.data;
   try {
-    const canvas = await generateCollage(images, config, (pct) => {
-      self.postMessage({ type: "progress", percent: pct });
-    });
+    const canvas = await generateCollage(
+      images,
+      config,
+      (pct) => {
+        self.postMessage({ type: "progress", percent: pct });
+      },
+      facesByImageId,
+    );
 
     // Transfer the rendered canvas as an ImageBitmap to avoid serialization cost
     const bitmap = await createImageBitmap(canvas);

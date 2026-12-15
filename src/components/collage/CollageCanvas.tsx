@@ -20,22 +20,45 @@ export const CollageCanvas = memo(function CollageCanvas({
 }: CollageCanvasProps) {
   const [dataUrl, setDataUrl] = useState<string | null>(null);
   const prevCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+        objectUrlRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!canvas) {
-      setDataUrl(null);
       prevCanvasRef.current = null;
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+        objectUrlRef.current = null;
+      }
+      setDataUrl(null);
       return;
     }
     if (canvas === prevCanvasRef.current) return;
     prevCanvasRef.current = canvas;
 
-    // canvas.toDataURL is synchronous and safe for preview use
-    const url = canvas.toDataURL("image/png");
-    setDataUrl(url);
+    let cancelled = false;
+    canvas.toBlob((blob) => {
+      if (cancelled || !blob) return;
+      const nextUrl = URL.createObjectURL(blob);
+      const previousUrl = objectUrlRef.current;
+      objectUrlRef.current = nextUrl;
+      setDataUrl(nextUrl);
+      if (previousUrl) {
+        // Let the new image commit before releasing the old URL.
+        setTimeout(() => URL.revokeObjectURL(previousUrl), 1000);
+      }
+    }, "image/png");
 
     return () => {
-      // toDataURL creates no managed URL — nothing to revoke
+      cancelled = true;
     };
   }, [canvas]);
 
@@ -82,26 +105,26 @@ export const CollageCanvas = memo(function CollageCanvas({
         )}
 
         {/* Progress overlay */}
-            {isGenerating && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/50">
-                <span className="mb-3 text-lg font-semibold text-white">
-                  Rendering…
-                </span>
-                <div
-                  className="h-2 w-48 rounded-full bg-white/30"
-                  role="progressbar"
-                  aria-valuenow={progress}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                >
-                  <div
-                    className="h-full rounded-full bg-[color:var(--theme-accent)] transition-all"
-                    style={{ width: `${progress}%` }}
-                  />
-                </div>
-                <span className="mt-2 text-sm text-white/80">{progress}%</span>
-              </div>
-            )}
+        {isGenerating && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/50">
+            <span className="mb-3 text-lg font-semibold text-white">
+              Rendering…
+            </span>
+            <div
+              className="h-2 w-48 rounded-full bg-white/30"
+              role="progressbar"
+              aria-valuenow={progress}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div
+                className="h-full rounded-full bg-[color:var(--theme-accent)] transition-all"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+            <span className="mt-2 text-sm text-white/80">{progress}%</span>
+          </div>
+        )}
       </div>
     </div>
   );

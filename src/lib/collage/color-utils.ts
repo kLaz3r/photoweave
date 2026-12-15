@@ -5,30 +5,31 @@ export interface RGBA {
   a: number;
 }
 
+export const HEX_COLOR_RE = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+
+/** Returns true for #RRGGBB or #RRGGBBAA strings. */
+export function isValidHexColor(value: string): boolean {
+  return HEX_COLOR_RE.test(value);
+}
+
+function parseChannel(str: string, start: number): number {
+  const value = Number.parseInt(str.slice(start, start + 2), 16);
+  return Number.isNaN(value) ? 255 : value;
+}
+
 /**
  * Parse #RRGGBB or #RRGGBBAA into {r,g,b,a}.
- * Defaults alpha to 255 if not provided.
+ * Invalid inputs fall back to opaque white.
  */
 export function parseColorRGBA(hex: string): RGBA {
-  if (!hex.startsWith("#")) return { r: 255, g: 255, b: 255, a: 255 };
+  if (!isValidHexColor(hex)) return { r: 255, g: 255, b: 255, a: 255 };
   const str = hex.slice(1);
-  if (str.length === 8) {
-    return {
-      r: parseInt(str.slice(0, 2), 16),
-      g: parseInt(str.slice(2, 4), 16),
-      b: parseInt(str.slice(4, 6), 16),
-      a: parseInt(str.slice(6, 8), 16),
-    };
-  }
-  if (str.length === 6) {
-    return {
-      r: parseInt(str.slice(0, 2), 16),
-      g: parseInt(str.slice(2, 4), 16),
-      b: parseInt(str.slice(4, 6), 16),
-      a: 255,
-    };
-  }
-  return { r: 255, g: 255, b: 255, a: 255 };
+  return {
+    r: parseChannel(str, 0),
+    g: parseChannel(str, 2),
+    b: parseChannel(str, 4),
+    a: str.length === 8 ? parseChannel(str, 6) : 255,
+  };
 }
 
 /**

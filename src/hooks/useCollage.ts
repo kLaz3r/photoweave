@@ -6,7 +6,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CollageConfig, LoadedImage } from "~/lib/collage/config";
 import { DEFAULT_COLLAGE_CONFIG } from "~/lib/collage/config";
-import { generatePreview } from "~/lib/collage/collage-generator";
+import {
+  clearFaceDetectionCache,
+  generatePreview,
+} from "~/lib/collage/collage-generator";
 import {
   generateCollageWithWorker,
   downloadCanvas,
@@ -15,12 +18,26 @@ import {
   calculateOptimalGrid,
   type GridInfo,
 } from "~/lib/collage/layouts/grid";
+import {
+  effectiveDimensions,
+  isExportSizeTooLarge,
+} from "~/lib/collage/dimensions";
+import { colorHasAlpha } from "~/lib/collage/color-utils";
 import toast from "react-hot-toast";
 import { useUndoRedo } from "~/hooks/useUndoRedo";
 
 interface CollageState {
   images: LoadedImage[];
   config: CollageConfig;
+}
+
+let imageIdCounter = 0;
+
+function createImageId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return `img-${Date.now()}-${imageIdCounter++}`;
 }
 
 export function useCollage() {
@@ -32,13 +49,37 @@ export function useCollage() {
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [exportBitmap, setExportBitmap] = useState<ImageBitmap | null>(null);
+  const [previewNonce, setPreviewNonce] = useState(0);
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const previewTokenRef = useRef(0);
+
+  // Every decoded bitmap is tracked so it can be released on unmount, while
+  // undo/redo snapshots safely keep using live bitmaps.
+  const trackedBitmapsRef = useRef<Set<ImageBitmap>>(new Set());
 
   const stateRef = useRef<CollageState>({
     images: [],
     config: DEFAULT_COLLAGE_CONFIG,
   });
+
+  useEffect(() => {
+    const tracked = trackedBitmapsRef.current;
+    const tokenRef = previewTokenRef;
+    const timerRef = previewTimerRef;
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+      tokenRef.current++;
+      for (const bitmap of tracked) {
+        try {
+          bitmap.close();
+        } catch {
+          // Bitmap was already closed elsewhere.
+        }
+      }
+      tracked.clear();
+      clearFaceDetectionCache();
+    };
+  }, []);
 
   const {
     canUndo,
@@ -87,33 +128,48 @@ export function useCollage() {
 
   // Debounced preview generation (300ms)
   useEffect(() => {
+    const token = ++previewTokenRef.current;
+
+    if (previewTimerRef.current) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+
     if (images.length < 2) {
       setPreviewCanvas(null);
+      setIsPreviewLoading(false);
       return;
     }
-    if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
 
     previewTimerRef.current = setTimeout(() => {
+      previewTimerRef.current = null;
       setIsPreviewLoading(true);
       void (async () => {
         try {
           const canvas = await generatePreview(images, config);
+          if (token !== previewTokenRef.current) return;
           setPreviewCanvas(canvas);
         } catch (err) {
+          if (token !== previewTokenRef.current) return;
           console.error("Preview failed:", err);
           toast.error(
             "Failed to generate preview. Try adjusting your settings.",
           );
         } finally {
-          setIsPreviewLoading(false);
+          if (token === previewTokenRef.current) {
+            setIsPreviewLoading(false);
+          }
         }
       })();
     }, 300);
 
     return () => {
-      if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+      if (previewTimerRef.current) {
+        clearTimeout(previewTimerRef.current);
+        previewTimerRef.current = null;
+      }
     };
-  }, [images, config]);
+  }, [images, config, previewNonce]);
 
   // Update grid info when relevant params change
   useEffect(() => {
@@ -121,61 +177,91 @@ export function useCollage() {
       setGridInfo(null);
       return;
     }
-    const dimPx =
-      config.dimensionMode === "mm"
-        ? {
-            w: Math.round((config.widthMm / 25.4) * config.dpi),
-            h: Math.round((config.heightMm / 25.4) * config.dpi),
-          }
-        : { w: config.widthPx, h: config.heightPx };
+    const { w, h } = effectiveDimensions(config);
     setGridInfo(
-      calculateOptimalGrid(
-        images.length,
-        dimPx.w,
-        dimPx.h,
-        config.spacing,
-      ),
+      calculateOptimalGrid(images.length, w, h, config.spacing),
     );
-  }, [
-    images.length,
-    config.layoutStyle,
-    config.spacing,
-    config.dimensionMode,
-    config.widthMm,
-    config.heightMm,
-    config.widthPx,
-    config.heightPx,
-    config.dpi,
-  ]);
+  }, [images.length, config]);
+
+  const loadFiles = useCallback(async (files: File[]): Promise<LoadedImage[]> => {
+    const results = await Promise.allSettled(
+      files.map(async (file): Promise<LoadedImage> => {
+        const bitmap = await createImageBitmap(file);
+        const width = bitmap.width;
+        const height = bitmap.height;
+        if (width === 0 || height === 0) {
+          bitmap.close();
+          throw new Error(`Image has zero dimensions: ${file.name}`);
+        }
+        return {
+          id: createImageId(),
+          bitmap,
+          width,
+          height,
+          aspect: width / height,
+          file,
+        };
+      }),
+    );
+
+    const loaded: LoadedImage[] = [];
+    let failed = 0;
+    for (const result of results) {
+      if (result.status === "fulfilled") {
+        loaded.push(result.value);
+        trackedBitmapsRef.current.add(result.value.bitmap);
+      } else {
+        failed++;
+        console.error("Failed to decode image:", result.reason);
+      }
+    }
+
+    if (failed > 0) {
+      toast.error(
+        failed === 1
+          ? "One file could not be read as an image and was skipped."
+          : `${failed} files could not be read as images and were skipped.`,
+      );
+    }
+
+    return loaded;
+  }, []);
 
   const addImages = useCallback(
     async (files: File[]) => {
+      const loaded = await loadFiles(files);
+      if (loaded.length === 0) return;
       pushAction(stateRef.current);
-      const newLoaded: LoadedImage[] = await Promise.all(
-        files.map(async (file) => {
-          const bitmap = await createImageBitmap(file);
-          return {
-            bitmap,
-            width: bitmap.width,
-            height: bitmap.height,
-            aspect: bitmap.width / bitmap.height,
-            file,
-          };
-        }),
-      );
-      setImages((prev) => [...prev, ...newLoaded]);
+      setImages((prev) => [...prev, ...loaded]);
     },
-    [pushAction],
+    [loadFiles, pushAction],
+  );
+
+  const replaceImages = useCallback(
+    async (files: File[]) => {
+      const loaded = await loadFiles(files);
+      if (loaded.length === 0) return;
+      pushAction(stateRef.current);
+      setImages(loaded);
+    },
+    [loadFiles, pushAction],
   );
 
   const removeImage = useCallback(
     (index: number) => {
+      if (index < 0 || index >= stateRef.current.images.length) return;
       pushAction(stateRef.current);
-      setImages((prev) => {
-        const removed = prev[index];
-        if (removed) removed.bitmap.close();
-        return prev.filter((_, i) => i !== index);
-      });
+      setImages((prev) => prev.filter((_, i) => i !== index));
+    },
+    [pushAction],
+  );
+
+  /** Remove the last `count` images as a single undoable action. */
+  const removeImagesFromEnd = useCallback(
+    (count: number) => {
+      if (count <= 0 || stateRef.current.images.length === 0) return;
+      pushAction(stateRef.current);
+      setImages((prev) => prev.slice(0, Math.max(0, prev.length - count)));
     },
     [pushAction],
   );
@@ -215,11 +301,9 @@ export function useCollage() {
   }, [pushAction]);
 
   const clearImages = useCallback(() => {
+    if (stateRef.current.images.length === 0) return;
     pushAction(stateRef.current);
-    setImages((prev) => {
-      prev.forEach((img) => img.bitmap.close());
-      return [];
-    });
+    setImages([]);
   }, [pushAction]);
 
   const setConfigWithHistory = useCallback(
@@ -230,34 +314,54 @@ export function useCollage() {
     [pushConfigChange],
   );
 
+  const refreshPreview = useCallback(() => {
+    setPreviewNonce((n) => n + 1);
+  }, []);
+
   // Full-resolution export using Worker
   const exportCollage = useCallback(
     async (outputFormat?: "jpeg" | "png") => {
       if (images.length < 2) return;
+
+      if (isExportSizeTooLarge(config)) {
+        const { w, h } = effectiveDimensions(config);
+        const megapixels = ((w * h) / 1_000_000).toFixed(1);
+        toast.error(
+          `Export size ${w} × ${h}px (${megapixels} MP) is too large for the browser canvas. Lower the DPI, use a smaller size, or switch to pixel mode.`,
+        );
+        return;
+      }
+
       setIsGenerating(true);
       setProgress(0);
-      setExportBitmap((prev) => {
-        prev?.close();
-        return null;
-      });
 
+      let bitmap: ImageBitmap | null = null;
       try {
         // Use worker for full-res generation
-        const bitmap = await generateCollageWithWorker(
+        bitmap = await generateCollageWithWorker(
           images,
           config,
           setProgress,
         );
-        setExportBitmap(bitmap);
 
         // Render to canvas for download
         const canvas = document.createElement("canvas");
         canvas.width = bitmap.width;
         canvas.height = bitmap.height;
-        const ctx = canvas.getContext("2d")!;
-        ctx.drawImage(bitmap, 0, 0);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("Could not create export canvas");
 
         const fmt = outputFormat ?? config.outputFormat;
+
+        // JPEG has no alpha channel; flatten transparent backgrounds onto white.
+        if (fmt === "jpeg" && colorHasAlpha(config.backgroundColor)) {
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        ctx.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        bitmap = null;
+
         const ext = fmt === "png" ? ".png" : ".jpg";
         const filename = `photoweave-collage${ext}`;
 
@@ -271,6 +375,7 @@ export function useCollage() {
             : "Export failed. Please try again.",
         );
       } finally {
+        bitmap?.close();
         setIsGenerating(false);
       }
     },
@@ -286,14 +391,16 @@ export function useCollage() {
     isGenerating,
     progress,
     gridInfo,
-    exportBitmap,
     addImages,
+    replaceImages,
     removeImage,
+    removeImagesFromEnd,
     reorderImages,
     shuffleImages,
     sortImagesChronologically,
     clearImages,
     exportCollage,
+    refreshPreview,
     undo: handleUndo,
     redo: handleRedo,
     canUndo,

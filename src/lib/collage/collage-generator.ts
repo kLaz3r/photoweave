@@ -1,10 +1,12 @@
 /**
  * Main collage generation — runs in a Web Worker for non-blocking rendering.
- * Uses OffscreenCanvas (available in both main and worker threads).
+ * Uses a shared pipeline for preview and full-resolution export so both use
+ * the same layout, face-cropping, border-trimming, and overlay logic.
  */
 import type { CollageConfig, ImageBlock, LoadedImage } from "./config";
 import type { FaceDetection } from "./face-detection";
-import { parseColorRGBA, colorHasAlpha } from "./color-utils";
+import { applyFaceMargin, mergeFaceDetections } from "./face-detection";
+import { colorHasAlpha, parseColorRGBA } from "./color-utils";
 import { masonryPack } from "./layouts/masonry";
 import { gridPack } from "./layouts/grid";
 import { scatteredPack } from "./layouts/scattered";
@@ -14,46 +16,24 @@ import { smartResize, trimBorders } from "./image-processing";
 import { drawImageWithShadow, drawImageSimple } from "./shadow";
 import { smartFaceCrop } from "./face-crop";
 import { renderTextOverlays } from "./text-overlay";
+import { createCanvas, get2dContext } from "./canvas-utils";
+import type { AnyCanvas } from "./canvas-utils";
+import { effectiveDimensions, spacingToPixels } from "./dimensions";
 
-// Dynamic imports for face detection (not available in workers)
+// Dynamic import for face detection so workers don't pull in MediaPipe.
 let _detectFaces:
   | ((canvas: HTMLCanvasElement | OffscreenCanvas) => Promise<FaceDetection[]>)
-  | null = null;
-let _mergeFaceDetections:
-  | ((detections: FaceDetection[]) => FaceDetection[])
-  | null = null;
-let _applyFaceMargin:
-  | ((
-      x1: number,
-      y1: number,
-      x2: number,
-      y2: number,
-      imgWidth: number,
-      imgHeight: number,
-      margin: number,
-    ) => { x1: number; y1: number; x2: number; y2: number })
   | null = null;
 
 async function loadFaceDetection() {
   if (_detectFaces) return;
-  // Only load face detection on main thread (not in workers)
   if (typeof document === "undefined") return;
   const fd = await import("./face-detection");
   _detectFaces = fd.detectFaces;
-  _mergeFaceDetections = fd.mergeFaceDetections;
-  _applyFaceMargin = fd.applyFaceMargin;
 }
 
-/** Compute canvas pixel dimensions from config. */
-function effectiveDimensions(config: CollageConfig): { w: number; h: number } {
-  if (config.dimensionMode === "mm") {
-    return {
-      w: Math.round((config.widthMm / 25.4) * config.dpi),
-      h: Math.round((config.heightMm / 25.4) * config.dpi),
-    };
-  }
-  return { w: config.widthPx, h: config.heightPx };
-}
+/** Raw face detections in original image coordinates, keyed by image id. */
+const rawFaceCache = new Map<string, FaceDetection[]>();
 
 /** Convert canvas dimensions for preview (max 500px on longest edge). */
 function previewDimensions(w: number, h: number): { w: number; h: number } {
@@ -61,10 +41,6 @@ function previewDimensions(w: number, h: number): { w: number; h: number } {
   if (w <= maxDim && h <= maxDim) return { w, h };
   if (w > h) return { w: maxDim, h: Math.round((h / w) * maxDim) };
   return { w: Math.round((w / h) * maxDim), h: maxDim };
-}
-
-function spacingPixels(w: number, h: number, spacing: number): number {
-  return Math.round(Math.min(w, h) * (spacing / 100) * 0.05);
 }
 
 function packLayout(
@@ -88,52 +64,35 @@ function packLayout(
   }
 }
 
-// ─── Worker-safe canvas creation ───────────────────────────────────────────
-function makeCanvas(
-  w: number,
-  h: number,
-): HTMLCanvasElement | OffscreenCanvas {
-  return new OffscreenCanvas(w, h);
+function needsFaces(config: CollageConfig): boolean {
+  return config.faceAwareCropping || config.debugFaces;
 }
 
-// ─── Face detection (worker-safe: uses offscreen canvas) ────────────────────
+/**
+ * Detect faces on the main thread (downscaled for speed) and cache the result
+ * in original image coordinates. Throws if the detector cannot be loaded.
+ */
+async function detectRawFaces(img: LoadedImage): Promise<FaceDetection[]> {
+  if (typeof document === "undefined") return [];
 
-async function getOrDetectFaces(
-  img: ImageBitmap,
-  canvasSource: HTMLCanvasElement | OffscreenCanvas,
-  config: CollageConfig,
-  imageIndex: number,
-): Promise<FaceDetection[]> {
-  if (!config.faceAwareCropping && !config.debugFaces) return [];
+  const cached = rawFaceCache.get(img.id);
+  if (cached) return cached;
 
-  if (_faceCache.has(imageIndex)) return _faceCache.get(imageIndex)!;
-
-  // Load face detection module (only on main thread)
   await loadFaceDetection();
-  if (!_detectFaces || !_mergeFaceDetections || !_applyFaceMargin) {
-    return [];
-  }
+  if (!_detectFaces) return [];
 
-  // Downscale source to max 1600px for fast face detection
   const MAX_DETECTION = 1600;
   const maxSrc = Math.max(img.width, img.height);
   const scale = maxSrc > MAX_DETECTION ? MAX_DETECTION / maxSrc : 1;
 
-  let faceCanvas: HTMLCanvasElement | OffscreenCanvas;
-  if (scale < 1) {
-    faceCanvas = new OffscreenCanvas(
-      Math.round(img.width * scale),
-      Math.round(img.height * scale),
-    );
-    const fctx = faceCanvas.getContext("2d")!;
-    fctx.drawImage(img, 0, 0, faceCanvas.width, faceCanvas.height);
-  } else {
-    faceCanvas = canvasSource;
-  }
+  const faceCanvas = createCanvas(
+    img.width * scale,
+    img.height * scale,
+  );
+  const faceCtx = get2dContext(faceCanvas);
+  faceCtx.drawImage(img.bitmap, 0, 0, faceCanvas.width, faceCanvas.height);
 
   let faces = await _detectFaces(faceCanvas);
-
-  // Scale coordinates to original dimensions
   if (scale < 1) {
     faces = faces.map((f) => ({
       ...f,
@@ -144,69 +103,121 @@ async function getOrDetectFaces(
     }));
   }
 
-  // Apply face margins
-  faces = faces.map((f) => {
-    const m = _applyFaceMargin!(
-      f.x1,
-      f.y1,
-      f.x2,
-      f.y2,
-      img.width,
-      img.height,
-      config.faceMargin,
-    );
-    return { ...f, ...m };
-  });
+  rawFaceCache.set(img.id, faces);
+  return faces;
+}
 
-  const merged = _mergeFaceDetections(faces);
-  _faceCache.set(imageIndex, merged);
-  return merged;
+/**
+ * Get raw face detections for an image: prefer precomputed faces passed from
+ * the main thread, then the main-thread cache, then detect on demand when a
+ * DOM is available. Failures degrade gracefully to no faces.
+ */
+let lastFaceWarning: string | null = null;
+
+async function getRawFaces(
+  img: LoadedImage,
+  knownFaces?: Record<string, FaceDetection[]>,
+): Promise<FaceDetection[]> {
+  if (knownFaces && img.id in knownFaces) {
+    return knownFaces[img.id] ?? [];
+  }
+  try {
+    return await detectRawFaces(img);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (message !== lastFaceWarning) {
+      lastFaceWarning = message;
+      console.warn("Face detection failed:", err);
+    }
+    return [];
+  }
+}
+
+/**
+ * Pre-detect faces on the main thread so worker exports can use face-aware
+ * cropping (MediaPipe cannot run inside the worker).
+ */
+export async function prepareFaces(
+  images: LoadedImage[],
+  config: CollageConfig,
+): Promise<Record<string, FaceDetection[]>> {
+  const result: Record<string, FaceDetection[]> = {};
+  if (!needsFaces(config) || typeof document === "undefined") return result;
+
+  for (const img of images) {
+    result[img.id] = await getRawFaces(img);
+  }
+  return result;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
 }
 
 async function prerenderImage(
   img: LoadedImage,
   block: ImageBlock,
   config: CollageConfig,
-  spacingPx: number,
-  imageIndex: number,
+  knownFaces?: Record<string, FaceDetection[]>,
 ): Promise<ImageBitmap> {
-  let srcCanvas: HTMLCanvasElement | OffscreenCanvas;
-  const needsProcessing =
-    config.pretrimBorders || config.faceAwareCropping || config.debugFaces;
+  // Pre-trim borders if requested, otherwise read directly from the bitmap.
+  let srcCanvas: AnyCanvas;
+  let trimLeft = 0;
+  let trimTop = 0;
 
-  if (!needsProcessing) {
-    srcCanvas = img.bitmap as unknown as OffscreenCanvas;
-  } else if (config.pretrimBorders) {
-    const raw = new OffscreenCanvas(img.width, img.height);
-    const rctx = raw.getContext("2d")!;
+  if (config.pretrimBorders) {
+    const raw = createCanvas(img.width, img.height);
+    const rctx = get2dContext(raw);
     rctx.drawImage(img.bitmap, 0, 0);
-    const { left, top, right, bottom } = trimBorders(raw);
-    const newW = Math.max(1, right - left);
-    const newH = Math.max(1, bottom - top);
-    const trimmed = new OffscreenCanvas(newW, newH);
-    const tctx = trimmed.getContext("2d")!;
-    tctx.drawImage(raw, left, top, newW, newH, 0, 0, newW, newH);
-    srcCanvas = trimmed;
+    const bounds = trimBorders(raw);
+    trimLeft = bounds.left;
+    trimTop = bounds.top;
+    const newW = Math.max(1, bounds.right - bounds.left);
+    const newH = Math.max(1, bounds.bottom - bounds.top);
+    if (newW === img.width && newH === img.height) {
+      srcCanvas = raw;
+    } else {
+      const trimmed = createCanvas(newW, newH);
+      const tctx = get2dContext(trimmed);
+      tctx.drawImage(raw, bounds.left, bounds.top, newW, newH, 0, 0, newW, newH);
+      srcCanvas = trimmed;
+    }
   } else {
-    srcCanvas = new OffscreenCanvas(img.width, img.height);
-    const sc = srcCanvas.getContext("2d")!;
-    sc.drawImage(img.bitmap, 0, 0);
+    srcCanvas = img.bitmap as unknown as AnyCanvas;
   }
 
-  // Detect faces for cropping
-  const faces = await getOrDetectFaces(
-    img.bitmap,
-    srcCanvas,
-    config,
-    imageIndex,
-  );
+  // Face detection/cropping (coordinates mapped into srcCanvas space).
+  let faces: FaceDetection[] = [];
+  if (needsFaces(config)) {
+    const rawFaces = await getRawFaces(img, knownFaces);
+    const mapped = rawFaces
+      .map((f) => ({
+        ...f,
+        x1: clamp(f.x1 - trimLeft, 0, srcCanvas.width),
+        y1: clamp(f.y1 - trimTop, 0, srcCanvas.height),
+        x2: clamp(f.x2 - trimLeft, 0, srcCanvas.width),
+        y2: clamp(f.y2 - trimTop, 0, srcCanvas.height),
+      }))
+      .filter((f) => f.x2 > f.x1 && f.y2 > f.y1);
 
-  // Resize to block dimensions
-  let blockCanvas: HTMLCanvasElement | OffscreenCanvas;
+    faces = mergeFaceDetections(mapped).map((f) => ({
+      ...f,
+      ...applyFaceMargin(
+        f.x1,
+        f.y1,
+        f.x2,
+        f.y2,
+        srcCanvas.width,
+        srcCanvas.height,
+        config.faceMargin,
+      ),
+    }));
+  }
+
+  let blockCanvas: AnyCanvas;
   if (faces.length > 0 && config.faceAwareCropping) {
-    const cropped = smartFaceCrop(srcCanvas, faces, block.width, block.height);
     blockCanvas =
-      cropped ??
+      smartFaceCrop(srcCanvas, faces, block.width, block.height) ??
       smartResize(
         srcCanvas,
         block.width,
@@ -222,23 +233,21 @@ async function prerenderImage(
     );
   }
 
-  // Debug: draw face boxes
+  // Debug: draw face boxes + confidence labels.
   if (config.debugFaces && faces.length > 0) {
-    const dbg = new OffscreenCanvas(blockCanvas.width, blockCanvas.height);
-    const dctx = dbg.getContext("2d")!;
+    const dbg = createCanvas(blockCanvas.width, blockCanvas.height);
+    const dctx = get2dContext(dbg);
     dctx.drawImage(blockCanvas, 0, 0);
     dctx.strokeStyle = "lime";
     dctx.lineWidth = 2;
-    const scaleX = blockCanvas.width / img.width;
-    const scaleY = blockCanvas.height / img.height;
-    const sc = scaleX * (block.width / blockCanvas.width);
-    const sy = scaleY * (block.height / blockCanvas.height);
+    const scaleX = blockCanvas.width / srcCanvas.width;
+    const scaleY = blockCanvas.height / srcCanvas.height;
 
     for (const f of faces) {
-      const sx1 = f.x1 * sc;
-      const sy1 = f.y1 * sy;
-      const sw = (f.x2 - f.x1) * sc;
-      const sh = (f.y2 - f.y1) * sy;
+      const sx1 = f.x1 * scaleX;
+      const sy1 = f.y1 * scaleY;
+      const sw = (f.x2 - f.x1) * scaleX;
+      const sh = (f.y2 - f.y1) * scaleY;
 
       dctx.strokeRect(sx1, sy1, sw, sh);
       dctx.fillStyle = "lime";
@@ -251,23 +260,21 @@ async function prerenderImage(
   return await createImageBitmap(blockCanvas);
 }
 
-async function compositeCollage(
+/**
+ * Render the collage onto an existing canvas (preview or full resolution).
+ */
+async function compositeOntoCanvas(
+  canvas: AnyCanvas,
   images: LoadedImage[],
   config: CollageConfig,
+  knownFaces?: Record<string, FaceDetection[]>,
   onProgress?: (pct: number) => void,
-): Promise<HTMLCanvasElement | OffscreenCanvas> {
-  const canvasDims = effectiveDimensions(config);
-  const { w: canvasW, h: canvasH } = canvasDims;
+): Promise<AnyCanvas> {
+  const ctx = get2dContext(canvas);
 
-  const canvas = makeCanvas(
-    Math.max(1, Math.min(20000, canvasW)),
-    Math.max(1, Math.min(20000, canvasH)),
-  );
-
+  // Background
   const rgba = parseColorRGBA(config.backgroundColor);
   const hasAlpha = colorHasAlpha(config.backgroundColor);
-  const ctx = canvas.getContext("2d")! as CanvasRenderingContext2D;
-
   if (rgba.a === 0) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
   } else {
@@ -278,45 +285,31 @@ async function compositeCollage(
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
 
-  // Compute layout
+  // Layout
   const imageDims = images.map((img) => ({
     width: img.width,
     height: img.height,
     aspect: img.width / img.height,
   }));
 
-  const blocks: ImageBlock[] = packLayout(
+  const blocks = packLayout(
     canvas.width,
     canvas.height,
     config.spacing,
     config.layoutStyle,
     imageDims,
   );
-
-  const spacingPx = spacingPixels(canvas.width, canvas.height, config.spacing);
-
-  renderTextOverlays(
-    ctx,
-    config.textOverlays,
-    blocks,
-    canvas.width,
-    canvas.height,
-    spacingPx * 2,
-  );
+  const spacingPx = spacingToPixels(canvas.width, canvas.height, config.spacing);
 
   for (let i = 0; i < blocks.length; i++) {
-    const block = blocks[i]!;
-    const srcImg = images[block.imageIndex] ?? images[0]!;
+    const block = blocks[i];
+    if (!block) continue;
+    const srcImg = images[block.imageIndex] ?? images[0];
+    if (!srcImg) continue;
 
-    onProgress?.(Math.round((i / blocks.length) * 90));
+    onProgress?.(Math.round((i / Math.max(1, blocks.length)) * 90));
 
-    const imgBitmap = await prerenderImage(
-      srcImg,
-      block,
-      config,
-      spacingPx,
-      block.imageIndex,
-    );
+    const imgBitmap = await prerenderImage(srcImg, block, config, knownFaces);
 
     if (config.applyShadow) {
       drawImageWithShadow(
@@ -340,24 +333,38 @@ async function compositeCollage(
     }
 
     imgBitmap.close();
-
-    onProgress?.(Math.round(((i + 1) / blocks.length) * 100));
+    onProgress?.(Math.round(((i + 1) / Math.max(1, blocks.length)) * 100));
   }
+
+  // Text overlays go on top of the photo blocks.
+  renderTextOverlays(
+    ctx,
+    config.textOverlays,
+    blocks,
+    canvas.width,
+    canvas.height,
+    spacingPx * 2,
+  );
 
   return canvas;
 }
 
 /**
- * Generate a collage. Works in both main thread and Web Worker.
- * Returns OffscreenCanvas when called from a worker, HTMLCanvasElement in main thread.
+ * Generate a full-resolution collage. Works in both main thread and Web Worker.
+ * Returns OffscreenCanvas in a worker when available, HTMLCanvasElement otherwise.
  */
 export async function generateCollage(
   images: LoadedImage[],
   config: CollageConfig,
   onProgress?: (pct: number) => void,
-): Promise<HTMLCanvasElement | OffscreenCanvas> {
-  _faceCache.clear();
-  return compositeCollage(images, config, onProgress);
+  knownFaces?: Record<string, FaceDetection[]>,
+): Promise<AnyCanvas> {
+  const dims = effectiveDimensions(config);
+  const canvas = createCanvas(
+    Math.max(1, Math.min(20000, dims.w)),
+    Math.max(1, Math.min(20000, dims.h)),
+  );
+  return compositeOntoCanvas(canvas, images, config, knownFaces, onProgress);
 }
 
 /**
@@ -369,101 +376,18 @@ export async function generatePreview(
   config: CollageConfig,
   onProgress?: (pct: number) => void,
 ): Promise<HTMLCanvasElement> {
-  const canvasDims = effectiveDimensions(config);
-  const { w: canvasW, h: canvasH } = previewDimensions(canvasDims.w, canvasDims.h);
+  const dims = effectiveDimensions(config);
+  const { w, h } = previewDimensions(dims.w, dims.h);
 
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.min(20000, canvasW));
-  canvas.height = Math.max(1, Math.min(20000, canvasH));
+  canvas.width = Math.max(1, Math.min(20000, w));
+  canvas.height = Math.max(1, Math.min(20000, h));
 
-  const ctx = canvas.getContext("2d")!;
-  const rgba = parseColorRGBA(config.backgroundColor);
-  const hasAlpha = colorHasAlpha(config.backgroundColor);
-  if (rgba.a === 0) {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-  } else {
-    if (rgba.a < 255 || hasAlpha) {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-    }
-    ctx.fillStyle = config.backgroundColor;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-  }
-
-  const imageDims = images.map((img) => ({
-    width: img.width,
-    height: img.height,
-    aspect: img.width / img.height,
-  }));
-  const blocks = packLayout(
-    canvas.width, canvas.height, config.spacing, config.layoutStyle, imageDims,
-  );
-  const spacingPx2 = spacingPixels(canvas.width, canvas.height, config.spacing);
-
-  renderTextOverlays(
-    ctx,
-    config.textOverlays,
-    blocks,
-    canvas.width,
-    canvas.height,
-    spacingPx2 * 2,
-  );
-
-  const previewImages = await Promise.all(
-    images.map(async (img) => {
-      const MAX_PREVIEW = 1600;
-      const maxDim = Math.max(img.width, img.height);
-      if (maxDim <= MAX_PREVIEW) return img;
-      const s = MAX_PREVIEW / maxDim;
-      const scaled = new OffscreenCanvas(
-        Math.round(img.width * s),
-        Math.round(img.height * s),
-      );
-      const sc = scaled.getContext("2d")!;
-      sc.drawImage(img.bitmap, 0, 0, scaled.width, scaled.height);
-      const bitmap = await createImageBitmap(scaled);
-      return {
-        ...img,
-        bitmap,
-        width: scaled.width,
-        height: scaled.height,
-        aspect: scaled.width / scaled.height,
-      };
-    }),
-  );
-
-  for (let i = 0; i < blocks.length; i++) {
-    const block = blocks[i]!;
-    const srcImg = previewImages[block.imageIndex] ?? previewImages[0]!;
-    onProgress?.(Math.round((i / blocks.length) * 90));
-
-    const resized = smartResize(
-      srcImg.bitmap,
-      block.width,
-      block.height,
-      config.maintainAspectRatio,
-    );
-    const imgBitmap = await createImageBitmap(resized);
-
-    if (config.applyShadow) {
-      drawImageWithShadow(
-        ctx,
-        imgBitmap,
-        block.x,
-        block.y,
-        block.width,
-        block.height,
-        spacingPx2,
-      );
-    } else {
-      drawImageSimple(ctx, imgBitmap, block.x, block.y, block.width, block.height);
-    }
-
-    imgBitmap.close();
-    onProgress?.(Math.round(((i + 1) / blocks.length) * 100));
-  }
-
+  await compositeOntoCanvas(canvas, images, config, undefined, onProgress);
   return canvas;
 }
 
-// Track face detections per image index to avoid re-detecting in preview mode
-const _faceCache = new Map<number, FaceDetection[]>();
+/** Clear cached face detections (e.g. when all images are removed). */
+export function clearFaceDetectionCache(): void {
+  rawFaceCache.clear();
+}

@@ -1,53 +1,48 @@
+import { createCanvas, get2dContext } from "./canvas-utils";
+import type { AnyCanvas } from "./canvas-utils";
+
 /**
  * Smart resize — scale-to-cover + optional center crop.
- * Matches Python _smart_resize (lines 927–964).
  * Works with both HTMLCanvasElement (main thread) and OffscreenCanvas (worker).
  */
 export function smartResize(
-  source: ImageBitmap | HTMLCanvasElement | OffscreenCanvas,
+  source: ImageBitmap | AnyCanvas,
   targetW: number,
   targetH: number,
   maintainAspect: boolean,
-): OffscreenCanvas {
+): AnyCanvas {
+  const w = Math.max(1, Math.round(targetW));
+  const h = Math.max(1, Math.round(targetH));
   const srcW = source.width;
   const srcH = source.height;
 
-  const canvas = new OffscreenCanvas(Math.max(1, targetW), Math.max(1, targetH));
-  canvas.width = Math.max(1, targetW);
-  canvas.height = Math.max(1, targetH);
-  const ctx = canvas.getContext("2d")!;
+  const canvas = createCanvas(w, h);
+  const ctx = get2dContext(canvas);
 
-  if (!maintainAspect) {
-    ctx.drawImage(source, 0, 0, targetW, targetH);
+  if (!maintainAspect || srcW === 0 || srcH === 0) {
+    ctx.drawImage(source, 0, 0, w, h);
     return canvas;
   }
 
-  // Scale to cover
-  const scale = Math.max(targetW / srcW, targetH / srcH);
-  const scaledW = Math.max(1, Math.round(srcW * scale));
-  const scaledH = Math.max(1, Math.round(srcH * scale));
-
-  // Draw scaled image
-  const tmp = new OffscreenCanvas(scaledW, scaledH);
-  tmp.width = scaledW;
-  tmp.height = scaledH;
-  const tmpCtx = tmp.getContext("2d")!;
-  tmpCtx.drawImage(source, 0, 0, scaledW, scaledH);
-
-  // Center crop
-  const left = Math.max(0, Math.round((scaledW - targetW) / 2));
-  const top = Math.max(0, Math.round((scaledH - targetH) / 2));
+  // Scale to cover, then center-crop in a single drawImage call.
+  const scale = Math.max(w / srcW, h / srcH);
+  const scaledW = Math.max(1, srcW * scale);
+  const scaledH = Math.max(1, srcH * scale);
+  const left = Math.max(0, (scaledW - w) / 2);
+  const top = Math.max(0, (scaledH - h) / 2);
+  const sourceW = Math.min(w, scaledW - left) / scale;
+  const sourceH = Math.min(h, scaledH - top) / scale;
 
   ctx.drawImage(
-    tmp,
-    left,
-    top,
-    Math.min(targetW, tmp.width - left),
-    Math.min(targetH, tmp.height - top),
+    source,
+    left / scale,
+    top / scale,
+    sourceW,
+    sourceH,
     0,
     0,
-    targetW,
-    targetH,
+    w,
+    h,
   );
 
   return canvas;

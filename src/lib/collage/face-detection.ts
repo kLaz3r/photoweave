@@ -23,43 +23,72 @@ interface DetectorResult {
   }>;
 }
 
-/** Load MediaPipe FaceDetector lazily. */
-async function getDetector(): Promise<{
+interface DetectorLike {
   detect(img: HTMLCanvasElement): DetectorResult;
-}> {
-  const cacheKey = "__photoweave_face_detector__";
-  const win = window as unknown as Record<string, unknown>;
-  if (win[cacheKey]) return win[cacheKey] as ReturnType<typeof getDetector>;
+}
 
-  const mpVision = await import(
-    /* webpackIgnore: true */ "@mediapipe/tasks-vision"
-  );
+interface VisionModule {
+  FilesetResolver: {
+    forVisionTasks(wasmPath: string): Promise<unknown>;
+  };
+  FaceDetector: {
+    createFromOptions(
+      fileset: unknown,
+      options: unknown,
+    ): Promise<DetectorLike>;
+  };
+}
 
+const MEDIAPIPE_VERSION = "0.10.35";
+const MEDIAPIPE_WASM_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}/wasm`;
+const FACE_MODEL_URL =
+  "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
+
+async function createDetector(): Promise<DetectorLike> {
+  // Load the prebuilt browser bundle from the pinned CDN. Bundling
+  // @mediapipe/tasks-vision directly fails under Turbopack because its bundle
+  // contains dynamic imports that the bundler cannot statically resolve.
+  const moduleUrl = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}/vision_bundle.mjs`;
+  const mpVision = (await import(
+    /* webpackIgnore: true */ /* turbopackIgnore: true */ moduleUrl
+  )) as VisionModule;
   const { FilesetResolver, FaceDetector: FDP } = mpVision;
 
-  const fileset = await FilesetResolver.forVisionTasks(
-    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm",
-  );
+  const fileset = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
 
   const detector = await FDP.createFromOptions(fileset, {
     baseOptions: {
-      modelAssetPath:
-        "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
-      delegate: "WASM" as "CPU",
+      modelAssetPath: FACE_MODEL_URL,
+      delegate: "CPU",
     },
     runningMode: "IMAGE",
     minDetectionConfidence: 0.5,
   });
 
-  win[cacheKey] = detector;
-  return detector as unknown as {
-    detect(img: HTMLCanvasElement): DetectorResult;
-  };
+  return detector;
+}
+
+/** Load MediaPipe FaceDetector lazily and cache the in-flight promise. */
+async function getDetector(): Promise<DetectorLike> {
+  const cacheKey = "__photoweave_face_detector_promise__";
+  const win = window as unknown as Record<string, unknown>;
+
+  if (!win[cacheKey]) {
+    const promise = createDetector();
+    win[cacheKey] = promise;
+    // Allow retrying after a failed load (e.g. temporary network failure).
+    promise.catch(() => {
+      if (win[cacheKey] === promise) delete win[cacheKey];
+    });
+  }
+
+  return win[cacheKey] as Promise<DetectorLike>;
 }
 
 /**
  * Detect faces in a canvas using MediaPipe WASM detector.
- * Works with both HTMLCanvasElement and OffscreenCanvas.
+ * Works with both HTMLCanvasElement and OffscreenCanvas on the main thread.
+ * Throws if the detector or model cannot be loaded so callers can report it.
  * Note: Face detection is disabled in Web Workers due to MediaPipe limitations.
  */
 export async function detectFaces(
@@ -71,20 +100,16 @@ export async function detectFaces(
   // Skip in Web Workers - MediaPipe doesn't support worker context
   if (typeof document === "undefined") return [];
 
-  try {
-    const detector = await getDetector();
-    const result = detector.detect(canvas as HTMLCanvasElement);
+  const detector = await getDetector();
+  const result = detector.detect(canvas as HTMLCanvasElement);
 
-    return (result.detections ?? []).map((d) => ({
-      x1: d.boundingBox?.originX ?? 0,
-      y1: d.boundingBox?.originY ?? 0,
-      x2: (d.boundingBox?.originX ?? 0) + (d.boundingBox?.width ?? 0),
-      y2: (d.boundingBox?.originY ?? 0) + (d.boundingBox?.height ?? 0),
-      score: d.keypoints?.[0]?.score ?? d.confidence?.[0] ?? 0.5,
-    }));
-  } catch {
-    return [];
-  }
+  return (result.detections ?? []).map((d) => ({
+    x1: d.boundingBox?.originX ?? 0,
+    y1: d.boundingBox?.originY ?? 0,
+    x2: (d.boundingBox?.originX ?? 0) + (d.boundingBox?.width ?? 0),
+    y2: (d.boundingBox?.originY ?? 0) + (d.boundingBox?.height ?? 0),
+    score: d.keypoints?.[0]?.score ?? d.confidence?.[0] ?? 0.5,
+  }));
 }
 
 /**

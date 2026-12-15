@@ -1,7 +1,12 @@
 "use client";
 
-import { memo, useCallback } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import type { CollageConfig } from "~/lib/collage/config";
+import {
+  effectiveDimensions,
+  isExportSizeTooLarge,
+} from "~/lib/collage/dimensions";
+import { isValidHexColor } from "~/lib/collage/color-utils";
 import { TextOverlayEditor } from "~/components/collage/TextOverlayEditor";
 import {
   CenteredIcon,
@@ -83,22 +88,52 @@ function NumberInput({
   unit: string;
   onChange: (v: number) => void;
 }) {
+  const [draft, setDraft] = useState(String(value));
+
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const commit = (raw: string) => {
+    const parsed = parseFloat(raw);
+    if (Number.isNaN(parsed)) {
+      setDraft(String(value));
+      return;
+    }
+    const clamped = Math.max(min, Math.min(max, parsed));
+    setDraft(String(clamped));
+    if (clamped !== value) onChange(clamped);
+  };
+
+  const inputId = `num-${label.toLowerCase().replace(/\s+/g, "-")}`;
+
   return (
     <div>
-      <label className="mb-1 block text-sm opacity-80" htmlFor={`num-${label.toLowerCase().replace(/\s+/g, "-")}`}>
+      <label className="mb-1 block text-sm opacity-80" htmlFor={inputId}>
         {label}
       </label>
       <div className="flex items-center gap-2">
         <input
-          id={`num-${label.toLowerCase().replace(/\s+/g, "-")}`}
+          id={inputId}
           type="number"
           min={min}
           max={max}
           step={step}
-          value={value}
+          value={draft}
           onChange={(e) => {
-            const n = parseFloat(e.target.value);
-            if (!Number.isNaN(n)) onChange(n);
+            const raw = e.target.value;
+            setDraft(raw);
+            const n = parseFloat(raw);
+            if (!Number.isNaN(n) && n >= min && n <= max && n !== value) {
+              onChange(n);
+            }
+          }}
+          onBlur={(e) => commit(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              e.currentTarget.blur();
+            }
           }}
           className="w-full rounded-xl border border-[color:color-mix(in_oklch,var(--theme-text)_20%,transparent)] bg-[color:color-mix(in_oklch,var(--theme-background)_70%,transparent)] px-3 py-2 backdrop-blur-sm"
         />
@@ -121,19 +156,19 @@ export const ConfigPanel = memo(function ConfigPanel({
     [config, onChange],
   );
 
-  const { w: canvasW, h: canvasH } =
-    config.dimensionMode === "mm"
-      ? {
-          w: Math.round((config.widthMm / 25.4) * config.dpi),
-          h: Math.round((config.heightMm / 25.4) * config.dpi),
-        }
-      : { w: config.widthPx, h: config.heightPx };
+  const [bgDraft, setBgDraft] = useState(config.backgroundColor);
+  useEffect(() => {
+    setBgDraft(config.backgroundColor);
+  }, [config.backgroundColor]);
+
+  const { w: canvasW, h: canvasH } = effectiveDimensions(config);
+  const exportTooLarge = isExportSizeTooLarge(config);
 
   return (
     <div className="flex flex-col gap-5">
       <h2 className="font-display text-xl sm:text-2xl md:text-3xl">Configuration</h2>
 
-      <form className="space-y-5">
+      <form className="space-y-5" onSubmit={(e) => e.preventDefault()}>
         {/* Dimension mode */}
         <div>
           <label className="mb-1 block text-sm opacity-80">
@@ -178,6 +213,12 @@ export const ConfigPanel = memo(function ConfigPanel({
               ? `(${config.widthMm.toFixed(1)} × ${config.heightMm.toFixed(1)} mm)`
               : ""}
           </p>
+          {exportTooLarge && (
+            <p className="mt-1 text-xs text-amber-500">
+              This canvas exceeds 60 MP and may be too large to export in a
+              browser. Lower the DPI or choose a smaller size.
+            </p>
+          )}
         </div>
 
         {/* Size presets */}
@@ -406,16 +447,37 @@ export const ConfigPanel = memo(function ConfigPanel({
           <div className="flex items-center gap-3">
             <input
               type="color"
-              value={config.backgroundColor.slice(0, 7)}
-              onChange={(e) =>
-                update({ backgroundColor: e.target.value + "ff" })
+              aria-label="Background color"
+              value={
+                isValidHexColor(config.backgroundColor)
+                  ? config.backgroundColor.slice(0, 7)
+                  : "#ffffff"
               }
+              onChange={(e) => {
+                const alpha =
+                  config.backgroundColor.length === 9
+                    ? config.backgroundColor.slice(7)
+                    : "ff";
+                update({ backgroundColor: e.target.value + alpha });
+              }}
               className="h-10 w-14 cursor-pointer rounded-xl border border-[color:color-mix(in_oklch,var(--theme-text)_20%,transparent)]"
             />
             <input
               type="text"
-              value={config.backgroundColor}
-              onChange={(e) => update({ backgroundColor: e.target.value })}
+              aria-label="Background color hex value"
+              value={bgDraft}
+              onChange={(e) => {
+                const next = e.target.value;
+                setBgDraft(next);
+                if (isValidHexColor(next)) {
+                  update({ backgroundColor: next });
+                }
+              }}
+              onBlur={() => {
+                if (!isValidHexColor(bgDraft)) {
+                  setBgDraft(config.backgroundColor);
+                }
+              }}
               className="flex-1 rounded-xl border border-[color:color-mix(in_oklch,var(--theme-text)_20%,transparent)] bg-[color:color-mix(in_oklch,var(--theme-background)_70%,transparent)] px-3 py-2 font-mono text-sm backdrop-blur-sm"
             />
           </div>

@@ -1,0 +1,113 @@
+import { describe, expect, it } from "vitest";
+import {
+  colorHasAlpha,
+  isValidHexColor,
+  parseColorRGBA,
+} from "./color-utils";
+import { createSeededRandom, hashString } from "./random";
+import { effectiveDimensions, spacingToPixels } from "./dimensions";
+import { DEFAULT_COLLAGE_CONFIG } from "./config";
+import { computeFaceCropRect } from "./face-crop";
+
+describe("color-utils", () => {
+  it("parses 6- and 8-digit hex colors", () => {
+    expect(parseColorRGBA("#ff0080")).toEqual({
+      r: 255,
+      g: 0,
+      b: 128,
+      a: 255,
+    });
+    expect(parseColorRGBA("#11223344")).toEqual({
+      r: 17,
+      g: 34,
+      b: 51,
+      a: 68,
+    });
+  });
+
+  it("falls back to opaque white for invalid values", () => {
+    expect(isValidHexColor("red")).toBe(false);
+    expect(isValidHexColor("#12345")).toBe(false);
+    expect(parseColorRGBA("not-a-color")).toEqual({
+      r: 255,
+      g: 255,
+      b: 255,
+      a: 255,
+    });
+  });
+
+  it("detects alpha channels", () => {
+    expect(colorHasAlpha("#ffffff")).toBe(false);
+    expect(colorHasAlpha("#ffffff80")).toBe(true);
+    expect(colorHasAlpha("#ffffff00")).toBe(true);
+  });
+});
+
+describe("seeded random", () => {
+  it("is deterministic for the same seed", () => {
+    const a = Array.from({ length: 5 }, createSeededRandom(42));
+    const b = Array.from({ length: 5 }, createSeededRandom(42));
+    expect(a).toEqual(b);
+    expect(hashString("hello")).toBe(hashString("hello"));
+  });
+});
+
+describe("dimensions", () => {
+  it("converts mm to pixels at the configured DPI", () => {
+    const dims = effectiveDimensions({
+      ...DEFAULT_COLLAGE_CONFIG,
+      dimensionMode: "mm",
+      widthMm: 254,
+      heightMm: 127,
+      dpi: 100,
+    });
+    expect(dims).toEqual({ w: 1000, h: 500 });
+  });
+
+  it("computes spacing consistently", () => {
+    expect(spacingToPixels(1000, 500, 0)).toBe(0);
+    expect(spacingToPixels(1000, 500, 100)).toBe(25);
+  });
+});
+
+describe("computeFaceCropRect", () => {
+  const face = { x1: 400, y1: 300, x2: 600, y2: 500, score: 0.9 };
+
+  it("uses source-space crop dimensions, not output block dimensions", () => {
+    const rect = computeFaceCropRect(4000, 3000, 500, 300, [face]);
+    expect(rect).not.toBeNull();
+    // 3:2 target over a 4:3 source: crop keeps the full width, 2400px tall.
+    expect(rect!.width).toBeCloseTo(4000);
+    expect(rect!.height).toBeCloseTo(2400);
+  });
+
+  it("centers on the face when the focus point allows it", () => {
+    const offCenterFace = {
+      x1: 1900,
+      y1: 1400,
+      x2: 2100,
+      y2: 1600,
+      score: 0.9,
+    };
+    const rect = computeFaceCropRect(4000, 3000, 500, 300, [offCenterFace]);
+    expect(rect).not.toBeNull();
+    expect(rect!.left).toBeCloseTo(0);
+    expect(rect!.top).toBeCloseTo(300);
+  });
+
+  it("clamps centered portrait focus to source bounds", () => {
+    const rect = computeFaceCropRect(3000, 4000, 300, 500, [face]);
+    expect(rect).not.toBeNull();
+    expect(rect!.height).toBeCloseTo(4000);
+    expect(rect!.width).toBeCloseTo(2400);
+    expect(rect!.left).toBeGreaterThanOrEqual(0);
+    expect(rect!.top).toBeGreaterThanOrEqual(0);
+    expect(rect!.left + rect!.width).toBeLessThanOrEqual(3000);
+    expect(rect!.top + rect!.height).toBeLessThanOrEqual(4000);
+  });
+
+  it("returns null without faces or source", () => {
+    expect(computeFaceCropRect(4000, 3000, 500, 300, [])).toBeNull();
+    expect(computeFaceCropRect(0, 3000, 500, 300, [face])).toBeNull();
+  });
+});
