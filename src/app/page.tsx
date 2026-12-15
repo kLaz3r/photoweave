@@ -57,7 +57,7 @@ const HeroSection = () => {
               src="/hero-photo.webp"
               alt="PhotoWeave collage preview showing a beautifully arranged photo grid"
               width={600}
-              height={734}
+              height={800}
               priority
               sizes="(max-width: 768px) 100vw, 600px"
             />
@@ -173,7 +173,7 @@ const PhoneSection = () => {
             src="/phone.webp"
             alt="PhotoWeave collage displayed on a mobile phone screen"
             width={520}
-            height={565}
+            height={520}
             sizes="(max-width: 768px) 280px, 520px"
           />
         </div>
