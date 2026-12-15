@@ -22,12 +22,6 @@ test("collage editor: upload, layouts, remove/undo, export", async ({
   const preview = page.getByAltText("Collage preview");
   await expect(preview).toBeVisible({ timeout: 20_000 });
 
-  await page.getByRole("button", { name: "Scattered" }).click();
-  await page.waitForTimeout(700);
-  await page.getByRole("button", { name: "Centered" }).click();
-  await page.waitForTimeout(700);
-  await expect(preview).toBeVisible();
-
   // Removing an image then undoing used to crash on a closed ImageBitmap.
   await page.locator('button[aria-label^="Remove image"]').first().click();
   await page.waitForTimeout(500);
@@ -35,9 +29,23 @@ test("collage editor: upload, layouts, remove/undo, export", async ({
   await page.waitForTimeout(500);
   await expect(preview).toBeVisible();
 
+  // Step 2: choose a layout
+  await page.getByRole("button", { name: "Continue to layout →" }).click();
+  await page.getByRole("button", { name: "Scattered" }).click();
+  await page.waitForTimeout(700);
+  await page.getByRole("button", { name: "Centered" }).click();
+  await page.waitForTimeout(700);
+  await expect(preview).toBeVisible();
+
+  // Step 3: customize
+  await page.getByRole("button", { name: "Continue to customize →" }).click();
+  await expect(page.getByText("Spacing", { exact: true })).toBeVisible();
+
+  // Step 4: export
+  await page.getByRole("button", { name: "Continue to export →" }).click();
   const [download] = await Promise.all([
     page.waitForEvent("download", { timeout: 30_000 }),
-    page.getByRole("button", { name: "Download Collage" }).click(),
+    page.getByRole("button", { name: /Download Collage \(JPEG\)/ }).click(),
   ]);
   expect(download.suggestedFilename()).toBe("photoweave-collage.jpg");
 

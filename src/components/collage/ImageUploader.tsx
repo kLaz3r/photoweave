@@ -145,6 +145,8 @@ export const ImageUploader = memo(function ImageUploader({
         ".webp",
         ".tiff",
         ".tif",
+        ".heic",
+        ".heif",
       ],
     },
     minSize: 0,
@@ -193,8 +195,6 @@ export const ImageUploader = memo(function ImageUploader({
 
   return (
     <div className="flex flex-col gap-4">
-      <h2 className="font-display text-xl sm:text-2xl md:text-3xl">File Upload</h2>
-
       {/* Drop zone */}
       <div
         {...getRootProps()}
@@ -214,17 +214,16 @@ export const ImageUploader = memo(function ImageUploader({
           onChange={handlePickFiles}
         />
         <input {...getInputProps()} />
-        <span className="text-center text-lg opacity-80">
-          {isDragActive ? (
-            <>Drop photos here</>
-          ) : (
-            <>
-              Drag & Drop
-              <br />
-              Photos Here
-            </>
+        <div className="flex flex-col items-center gap-2 text-center">
+          <span className="text-lg opacity-85">
+            {isDragActive ? "Drop photos here" : "Drag your photos here"}
+          </span>
+          {!isDragActive && (
+            <span className="text-xs opacity-55">
+              JPG, PNG, WebP, HEIC and other supported formats
+            </span>
           )}
-        </span>
+        </div>
       </div>
 
       {/* Buttons */}
@@ -234,7 +233,7 @@ export const ImageUploader = memo(function ImageUploader({
           className="w-full rounded-full bg-[color:var(--theme-primary)]/80 px-6 py-3 text-lg font-semibold text-white transition hover:bg-[color:var(--theme-primary)]"
           onClick={handlePickAndReplace}
         >
-          Choose Files
+          Choose photos
         </button>
         <button
           type="button"
@@ -246,9 +245,11 @@ export const ImageUploader = memo(function ImageUploader({
       </div>
 
       {/* Stats */}
-      <div className="text-sm opacity-70">
-        <p>{images.length} Files</p>
-        <p>{totalMB.toFixed(1)} MB</p>
+      <div className="flex items-center gap-2 text-sm opacity-70">
+        <span>
+          {images.length} {images.length === 1 ? "photo" : "photos"}
+        </span>
+        {totalBytes > 0 && <span>· {totalMB.toFixed(1)} MB</span>}
       </div>
 
       {/* Thumbnails */}

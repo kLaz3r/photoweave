@@ -1,15 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CollageConfig } from "~/lib/collage/config";
 import { useCollage } from "~/hooks/useCollage";
-import { ImageUploader } from "~/components/collage/ImageUploader";
-import { ConfigPanel } from "~/components/collage/ConfigPanel";
-import { CollageCanvas } from "~/components/collage/CollageCanvas";
-import { ExportButton } from "~/components/collage/ExportButton";
-import { GridOptimization } from "~/components/collage/GridOptimization";
 import { useFaceDetector } from "~/hooks/useFaceDetector";
+import { CollageCanvas } from "~/components/collage/CollageCanvas";
+import {
+  EditorStepper,
+  type EditorStep,
+} from "~/components/collage/EditorStepper";
+import { UploadStep } from "~/components/collage/UploadStep";
+import { LayoutStep } from "~/components/collage/LayoutStep";
+import { CustomizeStep } from "~/components/collage/CustomizeStep";
+import { ExportStep } from "~/components/collage/ExportStep";
 
 export default function CollagePage() {
+  const [step, setStep] = useState<EditorStep>(1);
+
   const {
     images,
     config,
@@ -42,6 +49,13 @@ export default function CollagePage() {
     error: faceErrorMsg,
     ensureLoaded,
   } = useFaceDetector();
+
+  const updateConfig = useCallback(
+    (patch: Partial<CollageConfig>) => {
+      setConfig({ ...config, ...patch });
+    },
+    [config, setConfig],
+  );
 
   const addPhotosInputRef = useRef<HTMLInputElement>(null);
 
@@ -152,24 +166,85 @@ export default function CollagePage() {
           }}
         />
 
-        <div className="grid grid-cols-1 gap-6 md:grid-cols-2 md:gap-8 lg:grid-cols-3 lg:gap-12">
-          {/* Left column: Image uploader */}
-          <ImageUploader
-            images={thumbnails}
-            onFiles={handleFiles}
-            onReplace={handleReplaceFiles}
-            onRemove={handleRemove}
-            onClear={clearImages}
-            onShuffle={shuffleImages}
-            onSortChronologically={sortImagesChronologically}
-            onReorder={handleReorder}
-          />
+        <header className="mb-6 flex flex-col gap-1">
+          <h1 className="font-display text-3xl sm:text-4xl">
+            Collage <span className="text-gradient">Maker</span>
+          </h1>
+          <p className="text-sm opacity-60 sm:text-base">
+            Create a collage in four simple steps — everything stays in your
+            browser.
+          </p>
+        </header>
 
-          {/* Middle column: Preview + export */}
-          <div className="flex flex-col gap-4 sm:gap-5">
-            <h2 className="font-display text-xl sm:text-2xl md:text-3xl">
-              Collage Preview
-            </h2>
+        <EditorStepper
+          currentStep={step}
+          onStepChange={setStep}
+          hasEnoughImages={images.length >= 2}
+        />
+
+        <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,380px)] lg:gap-8">
+          {/* Active step content */}
+          <div className="min-w-0">
+            {step === 1 && (
+              <UploadStep
+                images={thumbnails}
+                onFiles={handleFiles}
+                onReplace={handleReplaceFiles}
+                onRemove={handleRemove}
+                onClear={clearImages}
+                onShuffle={shuffleImages}
+                onSortChronologically={sortImagesChronologically}
+                onReorder={handleReorder}
+                onNext={() => setStep(2)}
+              />
+            )}
+
+            {step === 2 && (
+              <LayoutStep
+                config={config}
+                updateConfig={updateConfig}
+                imageCount={images.length}
+                gridInfo={gridInfo}
+                onAddPhotos={handleAddPhotos}
+                onRemovePhotos={handleRemoveN}
+                onBack={() => setStep(1)}
+                onNext={() => setStep(3)}
+              />
+            )}
+
+            {step === 3 && (
+              <CustomizeStep
+                config={config}
+                updateConfig={updateConfig}
+                onFaceDetectorLoading={faceLoading}
+                onFaceDetectorReady={faceReady}
+                onFaceDetectorError={faceError ? faceErrorMsg : null}
+                onEnsureFaceDetector={ensureLoaded}
+                onBack={() => setStep(2)}
+                onNext={() => setStep(4)}
+              />
+            )}
+
+            {step === 4 && (
+              <ExportStep
+                config={config}
+                updateConfig={updateConfig}
+                imageCount={images.length}
+                isGenerating={isGenerating}
+                onExport={() => void exportCollage()}
+                onBack={() => setStep(3)}
+              />
+            )}
+          </div>
+
+          {/* Persistent live preview */}
+          <aside className="flex flex-col gap-4 lg:sticky lg:top-24 lg:self-start">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-xl sm:text-2xl">Live Preview</h2>
+              <span className="rounded-full border border-current/10 px-2.5 py-1 text-[10px] uppercase tracking-wide opacity-50">
+                {images.length} {images.length === 1 ? "photo" : "photos"}
+              </span>
+            </div>
 
             <CollageCanvas
               canvas={previewCanvas}
@@ -177,6 +252,13 @@ export default function CollagePage() {
               isGenerating={isGenerating && !previewCanvas}
               progress={progress}
             />
+
+            {images.length < 2 && (
+              <p className="text-xs opacity-60">
+                Add at least 2 photos to generate a preview and export a
+                collage.
+              </p>
+            )}
 
             {/* Progress bar (visible even when canvas shows) */}
             {isGenerating && (
@@ -199,17 +281,7 @@ export default function CollagePage() {
               </div>
             )}
 
-            {/* Grid optimization */}
-            {config.layoutStyle === "grid" && images.length >= 2 && (
-              <GridOptimization
-                gridInfo={gridInfo}
-                onAddPhotos={handleAddPhotos}
-                onRemovePhotos={handleRemoveN}
-              />
-            )}
-
-            {/* Action buttons */}
-            <div className="flex flex-col gap-2 sm:gap-3">
+            <div className="flex flex-col gap-2">
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -228,6 +300,7 @@ export default function CollagePage() {
                     strokeWidth="2"
                     strokeLinecap="round"
                     strokeLinejoin="round"
+                    aria-hidden
                   >
                     <polyline points="1 4 1 10 7 10" />
                     <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
@@ -252,6 +325,7 @@ export default function CollagePage() {
                     strokeWidth="2"
                     strokeLinecap="round"
                     strokeLinejoin="round"
+                    aria-hidden
                   >
                     <polyline points="23 4 23 10 17 10" />
                     <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
@@ -261,35 +335,19 @@ export default function CollagePage() {
               {previewCanvas && (
                 <button
                   type="button"
-                  className="w-full rounded-full border border-current/20 px-4 py-2 text-sm transition hover:bg-white/5 sm:px-6 sm:py-3 sm:text-base"
+                  className="w-full rounded-full border border-current/20 px-4 py-2 text-sm transition hover:bg-white/5"
                   onClick={refreshPreview}
                 >
                   Refresh Preview
                 </button>
               )}
-              <ExportButton
-                imageCount={images.length}
-                isGenerating={isGenerating}
-                outputFormat={config.outputFormat}
-                onExport={() => void exportCollage()}
-              />
             </div>
 
             <div className="h-px w-full bg-current/10" />
-            <p className="text-center text-xs opacity-50 sm:text-sm">
+            <p className="text-xs opacity-50 sm:text-sm">
               All processing happens locally in your browser
             </p>
-          </div>
-
-          {/* Right column: Config */}
-          <ConfigPanel
-            config={config}
-            onChange={setConfig}
-            onFaceDetectorLoading={faceLoading}
-            onFaceDetectorReady={faceReady}
-            onFaceDetectorError={faceError ? faceErrorMsg : null}
-            onEnsureFaceDetector={ensureLoaded}
-          />
+          </aside>
         </div>
       </section>
     </main>
