@@ -19,6 +19,7 @@ import {
   siteMetadata,
   socialProfiles,
 } from "~/lib/seo";
+import { PRIVACY_FAQS } from "~/lib/faq";
 
 export const metadata: Metadata = {
   metadataBase: metadataBaseUrl,
@@ -122,6 +123,45 @@ const websiteJsonLd = {
   },
 };
 
+const webApplicationJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  name: siteMetadata.name,
+  url: absoluteUrl("/collage"),
+  description: siteMetadata.description,
+  applicationCategory: "PhotographyApplication",
+  operatingSystem: "Any modern web browser",
+  browserRequirements: "Requires JavaScript and HTML5 Canvas",
+  isAccessibleForFree: true,
+  offers: {
+    "@type": "Offer",
+    price: "0",
+    priceCurrency: "USD",
+  },
+  featureList: [
+    "25+ photo collage templates",
+    "Face-aware cropping",
+    "Photo rotation and manual cropping",
+    "Print-ready PNG and JPEG export",
+    "Local, private in-browser processing",
+    "No account required",
+  ],
+  screenshot: absoluteUrl("/og-image.jpg"),
+};
+
+const faqJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: PRIVACY_FAQS.map((item) => ({
+    "@type": "Question",
+    name: item.question,
+    acceptedAnswer: {
+      "@type": "Answer",
+      text: item.answer,
+    },
+  })),
+};
+
 const righteous = Righteous({
   subsets: ["latin"],
   variable: "--font-righteous",
@@ -159,8 +199,30 @@ export default function RootLayout({
             __html: JSON.stringify(websiteJsonLd),
           }}
         />
+        <Script
+          id="schema-org-webapplication"
+          type="application/ld+json"
+          strategy="beforeInteractive"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(webApplicationJsonLd),
+          }}
+        />
+        <Script
+          id="schema-org-faq"
+          type="application/ld+json"
+          strategy="beforeInteractive"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(faqJsonLd),
+          }}
+        />
       </head>
       <body className="font-body bg-background relative w-screen max-w-screen overflow-x-clip">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[200] focus:rounded-full focus:bg-[color:var(--theme-accent)] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+        >
+          Skip to content
+        </a>
         <Toaster position="bottom-right" />
         <ThemeScript />
         <ThemeInit />

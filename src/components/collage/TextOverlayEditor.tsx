@@ -70,6 +70,7 @@ export const TextOverlayEditor = memo(function TextOverlayEditor({
             </span>
             <button
               type="button"
+              aria-label={`Remove text overlay ${idx + 1}`}
               className="text-xs text-red-400 transition hover:text-red-300"
               onClick={() => removeOverlay(overlay.id)}
             >
@@ -79,6 +80,7 @@ export const TextOverlayEditor = memo(function TextOverlayEditor({
 
           <input
             type="text"
+            aria-label={`Text overlay ${idx + 1} text`}
             placeholder="Enter text..."
             value={overlay.text}
             onChange={(e) => updateOverlay(overlay.id, { text: e.target.value })}
@@ -91,6 +93,7 @@ export const TextOverlayEditor = memo(function TextOverlayEditor({
                 Font
               </label>
               <select
+                aria-label={`Text overlay ${idx + 1} font`}
                 value={overlay.fontFamily}
                 onChange={(e) =>
                   updateOverlay(overlay.id, { fontFamily: e.target.value })
@@ -110,6 +113,7 @@ export const TextOverlayEditor = memo(function TextOverlayEditor({
               </label>
               <input
                 type="number"
+                aria-label={`Text overlay ${idx + 1} font size`}
                 min={8}
                 max={500}
                 value={overlay.fontSize}
@@ -129,6 +133,7 @@ export const TextOverlayEditor = memo(function TextOverlayEditor({
               </label>
               <input
                 type="color"
+                aria-label={`Text overlay ${idx + 1} color`}
                 value={overlay.color}
                 onChange={(e) =>
                   updateOverlay(overlay.id, { color: e.target.value })
@@ -142,6 +147,7 @@ export const TextOverlayEditor = memo(function TextOverlayEditor({
               </label>
               <input
                 type="range"
+                aria-label={`Text overlay ${idx + 1} opacity`}
                 min={0}
                 max={1}
                 step={0.05}
@@ -160,6 +166,7 @@ export const TextOverlayEditor = memo(function TextOverlayEditor({
               </label>
               <input
                 type="range"
+                aria-label={`Text overlay ${idx + 1} rotation`}
                 min={-90}
                 max={90}
                 step={1}

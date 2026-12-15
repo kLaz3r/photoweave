@@ -34,6 +34,7 @@ export default function CollagePage() {
     isGenerating,
     progress,
     lastExport,
+    uploadProgress,
     gridInfo,
     addImages,
     replaceImages,
@@ -114,7 +115,7 @@ export default function CollagePage() {
     return images.map((img) => {
       let previewUrl = thumbUrlCacheRef.current.get(img.id);
       if (!previewUrl) {
-        previewUrl = URL.createObjectURL(img.file);
+        previewUrl = URL.createObjectURL(img.thumbnailBlob ?? img.file);
         thumbUrlCacheRef.current.set(img.id, previewUrl);
       }
       return {
@@ -166,6 +167,17 @@ export default function CollagePage() {
     [reorderImages],
   );
 
+  // Warn before refreshing or closing while an unsaved collage is open.
+  useEffect(() => {
+    if (images.length === 0) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [images.length]);
+
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -184,7 +196,10 @@ export default function CollagePage() {
   }, [undo, redo, cropImageId]);
 
   return (
-    <main className="text-text container mx-auto mt-16 mb-16 px-2 sm:mt-24 sm:mb-16 sm:px-4">
+    <main
+      id="main-content"
+      className="text-text container mx-auto mt-16 mb-16 px-2 sm:mt-24 sm:mb-16 sm:px-4"
+    >
       <section className="relative rounded-[20px] border border-[color:color-mix(in_oklch,var(--theme-text)_10%,transparent)] bg-[linear-gradient(180deg,color-mix(in_oklch,var(--theme-background)_60%,transparent),color-mix(in_oklch,var(--theme-background)_30%,transparent))] p-4 shadow-2xl backdrop-blur-2xl sm:rounded-[28px] sm:p-6 md:p-8 lg:p-10">
         <div
           className="absolute inset-0 -z-10 rounded-[20px] bg-[radial-gradient(1200px_600px_at_10%_-10%,rgba(168,149,255,0.28),rgba(255,255,255,0)_60%),radial-gradient(1200px_600px_at_110%_110%,rgba(255,160,140,0.35),rgba(255,255,255,0)_60%)] sm:rounded-[28px]"
@@ -427,6 +442,7 @@ export default function CollagePage() {
             {step === 1 && (
               <UploadStep
                 images={thumbnails}
+                uploadProgress={uploadProgress}
                 onFiles={handleFiles}
                 onReplace={handleReplaceFiles}
                 onRemove={handleRemove}

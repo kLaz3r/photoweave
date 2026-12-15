@@ -6,7 +6,10 @@ const CONTACT_CARD_CLASS =
 
 export default function AboutPage() {
   return (
-    <main className="text-text relative flex min-h-screen w-screen max-w-screen flex-col items-center justify-center">
+    <main
+      id="main-content"
+      className="text-text relative flex min-h-screen w-screen max-w-screen flex-col items-center justify-center"
+    >
       <div className="container mx-auto mt-[100px] px-4 py-20 sm:px-6">
         <div className="mx-auto max-w-4xl">
           {/* Page Title */}

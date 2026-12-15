@@ -21,6 +21,7 @@ import { CSS } from "@dnd-kit/utilities";
 
 interface ImageUploaderProps {
   images: Array<{ previewUrl: string; id: string; size?: number }>;
+  uploadProgress?: { completed: number; total: number } | null;
   onFiles: (files: File[]) => void;
   onReplace: (files: File[]) => void;
   onRemove: (id: string) => void;
@@ -32,10 +33,12 @@ interface ImageUploaderProps {
 
 function SortableThumbnail({
   id,
+  index,
   previewUrl,
   onRemove,
 }: {
   id: string;
+  index: number;
   previewUrl: string;
   onRemove: (id: string) => void;
 }) {
@@ -92,7 +95,7 @@ function SortableThumbnail({
       />
       <button
         type="button"
-        aria-label={`Remove image ${id}`}
+        aria-label={`Remove image ${index + 1}`}
         className="absolute top-1 right-1 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-xs text-white hover:bg-black/90"
         onClick={(e) => {
           e.stopPropagation();
@@ -107,6 +110,7 @@ function SortableThumbnail({
 
 export const ImageUploader = memo(function ImageUploader({
   images,
+  uploadProgress,
   onFiles,
   onReplace,
   onRemove,
@@ -133,8 +137,10 @@ export const ImageUploader = memo(function ImageUploader({
     [onFiles],
   );
 
+  const isProcessing = Boolean(uploadProgress);
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
+    disabled: isProcessing,
     accept: {
       "image/*": [
         ".jpg",
@@ -164,6 +170,16 @@ export const ImageUploader = memo(function ImageUploader({
   };
 
   const handlePickAndReplace = () => {
+    if (
+      images.length > 0 &&
+      !window.confirm(
+        `Replace your current ${images.length} ${
+          images.length === 1 ? "photo" : "photos"
+        }? You can undo this change afterwards.`,
+      )
+    ) {
+      return;
+    }
     appendModeRef.current = false;
     if (inputRef.current) inputRef.current.value = "";
     inputRef.current?.click();
@@ -197,9 +213,14 @@ export const ImageUploader = memo(function ImageUploader({
     <div className="flex flex-col gap-4">
       {/* Drop zone */}
       <div
-        {...getRootProps()}
+        {...getRootProps({
+          role: "button",
+          "aria-label": "Upload photos by dropping files here",
+        })}
+        aria-busy={isProcessing}
         className={[
           "flex min-h-40 cursor-pointer items-center justify-center rounded-2xl border-2 border-dashed p-6 transition-colors",
+          isProcessing ? "cursor-wait opacity-60" : "",
           isDragActive
             ? "border-[color:var(--theme-primary)] bg-[color:var(--theme-primary)]/10"
             : "border-[color:color-mix(in_oklch,var(--theme-text)_25%,transparent)]",
@@ -230,19 +251,55 @@ export const ImageUploader = memo(function ImageUploader({
       <div className="flex flex-col gap-2">
         <button
           type="button"
-          className="w-full rounded-full bg-[color:var(--theme-primary)]/80 px-6 py-3 text-lg font-semibold text-white transition hover:bg-[color:var(--theme-primary)]"
+          disabled={isProcessing}
+          className="w-full rounded-full bg-[color:var(--theme-primary)]/80 px-6 py-3 text-lg font-semibold text-white transition hover:bg-[color:var(--theme-primary)] disabled:cursor-wait disabled:opacity-60"
           onClick={handlePickAndReplace}
         >
           Choose photos
         </button>
         <button
           type="button"
-          className="w-full rounded-full border border-current/20 px-6 py-2 text-base transition hover:bg-white/5"
+          disabled={isProcessing}
+          className="w-full rounded-full border border-current/20 px-6 py-2 text-base transition hover:bg-white/5 disabled:cursor-wait disabled:opacity-60"
           onClick={handlePickAndAppend}
         >
           + Add More Photos
         </button>
       </div>
+
+      {uploadProgress && (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-label="Processing photos"
+          className="rounded-2xl border border-[color:color-mix(in_oklch,var(--theme-accent)_35%,transparent)] bg-[color:var(--theme-accent)]/5 p-3"
+        >
+          <div className="mb-1.5 flex items-center justify-between text-xs">
+            <span className="opacity-75">Processing photos…</span>
+            <span className="font-mono opacity-60">
+              {uploadProgress.completed} / {uploadProgress.total}
+            </span>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-current/10">
+            <div
+              className="h-full rounded-full bg-[color:var(--theme-accent)] transition-all"
+              style={{
+                width: `${
+                  uploadProgress.total > 0
+                    ? Math.round(
+                        (uploadProgress.completed / uploadProgress.total) * 100,
+                      )
+                    : 0
+                }%`,
+              }}
+            />
+          </div>
+          <p className="mt-1.5 text-[11px] opacity-50">
+            Large batches are automatically resized to keep memory usage
+            manageable.
+          </p>
+        </div>
+      )}
 
       {/* Stats */}
       <div className="flex items-center gap-2 text-sm opacity-70">
@@ -315,10 +372,11 @@ export const ImageUploader = memo(function ImageUploader({
           >
             <SortableContext items={sortableIds} strategy={rectSortingStrategy}>
               <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 sm:gap-2">
-                {images.map((img) => (
+                {images.map((img, index) => (
                   <SortableThumbnail
                     key={img.id}
                     id={img.id}
+                    index={index}
                     previewUrl={img.previewUrl}
                     onRemove={onRemove}
                   />

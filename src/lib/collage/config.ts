@@ -106,6 +106,8 @@ export interface LoadedImage {
   rotation?: ImageRotation;
   crop?: ImageCrop;
   caption?: string;
+  /** Small optimized thumbnail used in the uploader UI. */
+  thumbnailBlob?: Blob | null;
 }
 
 export const DEFAULT_COLLAGE_CONFIG: CollageConfig = {

@@ -22,6 +22,12 @@ import {
   normalizeRotation,
 } from "~/lib/collage/image-transforms";
 import {
+  computeScaledDimensions,
+  createThumbnailBlob,
+  getMaxSourceDimension,
+} from "~/lib/collage/upload-utils";
+import { createCanvas, get2dContext } from "~/lib/collage/canvas-utils";
+import {
   generateCollageWithWorker,
   downloadCanvas,
 } from "~/lib/collage/worker-bridge";
@@ -62,6 +68,10 @@ export function useCollage() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [progress, setProgress] = useState(0);
   const [lastExport, setLastExport] = useState<ExportResult | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<{
+    completed: number;
+    total: number;
+  } | null>(null);
   const [previewNonce, setPreviewNonce] = useState(0);
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewTokenRef = useRef(0);
@@ -69,11 +79,19 @@ export function useCollage() {
   // Every decoded bitmap is tracked so it can be released on unmount, while
   // undo/redo snapshots safely keep using live bitmaps.
   const trackedBitmapsRef = useRef<Set<ImageBitmap>>(new Set());
+  const mountedRef = useRef(true);
 
   const stateRef = useRef<CollageState>({
     images: [],
     config: DEFAULT_COLLAGE_CONFIG,
   });
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const tracked = trackedBitmapsRef.current;
@@ -199,43 +217,118 @@ export function useCollage() {
   }, [images.length, config]);
 
   const loadFiles = useCallback(async (files: File[]): Promise<LoadedImage[]> => {
-    const results = await Promise.allSettled(
-      files.map(async (file): Promise<LoadedImage> => {
-        const bitmap = await createImageBitmap(file);
-        const width = bitmap.width;
-        const height = bitmap.height;
+    if (files.length === 0) return [];
+
+    const totalAfter = stateRef.current.images.length + files.length;
+    const maxSourceDim = getMaxSourceDimension(totalAfter);
+    const results = new Array<LoadedImage | null>(files.length).fill(null);
+    let completed = 0;
+    let failed = 0;
+    let nextIndex = 0;
+
+    setUploadProgress({ completed: 0, total: files.length });
+
+    const processFile = async (file: File): Promise<LoadedImage> => {
+      let decoded = await createImageBitmap(file);
+      try {
+        const dims = computeScaledDimensions(
+          decoded.width,
+          decoded.height,
+          maxSourceDim,
+        );
+
+        if (dims.scaled) {
+          const canvas = createCanvas(dims.width, dims.height);
+          const ctx = get2dContext(canvas);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(decoded, 0, 0, dims.width, dims.height);
+          const scaledBitmap = await createImageBitmap(canvas);
+          decoded.close();
+          decoded = scaledBitmap;
+        }
+
+        const width = decoded.width;
+        const height = decoded.height;
         if (width === 0 || height === 0) {
-          bitmap.close();
           throw new Error(`Image has zero dimensions: ${file.name}`);
         }
+
+        const thumbnailBlob = await createThumbnailBlob(decoded);
+        if (!mountedRef.current) {
+          decoded.close();
+          throw new Error("Component unmounted while loading images");
+        }
+        trackedBitmapsRef.current.add(decoded);
+
         return {
           id: createImageId(),
-          bitmap,
+          bitmap: decoded,
           width,
           height,
           aspect: width / height,
           file,
+          thumbnailBlob,
         };
-      }),
+      } catch (err) {
+        try {
+          decoded.close();
+        } catch {
+          // Already closed.
+        }
+        throw err;
+      }
+    };
+
+    const worker = async () => {
+      while (mountedRef.current) {
+        const index = nextIndex++;
+        if (index >= files.length) break;
+        const file = files[index]!;
+        try {
+          results[index] = await processFile(file);
+        } catch (err) {
+          failed++;
+          if (mountedRef.current) {
+            console.error("Failed to decode image:", file.name, err);
+          }
+        }
+        completed++;
+        if (mountedRef.current) {
+          setUploadProgress({ completed, total: files.length });
+        }
+      }
+    };
+
+    try {
+      const concurrency = Math.min(2, files.length);
+      await Promise.all(
+        Array.from({ length: concurrency }, () => worker()),
+      );
+    } finally {
+      if (mountedRef.current) setUploadProgress(null);
+    }
+
+    const loaded = results.filter(
+      (item): item is LoadedImage => item !== null,
     );
 
-    const loaded: LoadedImage[] = [];
-    let failed = 0;
-    for (const result of results) {
-      if (result.status === "fulfilled") {
-        loaded.push(result.value);
-        trackedBitmapsRef.current.add(result.value.bitmap);
-      } else {
-        failed++;
-        console.error("Failed to decode image:", result.reason);
+    if (!mountedRef.current) {
+      for (const item of loaded) {
+        try {
+          item.bitmap.close();
+        } catch {
+          // Already closed.
+        }
       }
+      return [];
     }
 
     if (failed > 0) {
       toast.error(
         failed === 1
-          ? "One file could not be read as an image and was skipped."
-          : `${failed} files could not be read as images and were skipped.`,
+          ? "One file could not be read as an image and was skipped. Check that your browser supports its format (HEIC support varies)."
+          : `${failed} files could not be read as images and were skipped. Check that your browser supports their formats (HEIC support varies).`,
       );
     }
 
@@ -498,6 +591,7 @@ export function useCollage() {
     isGenerating,
     progress,
     lastExport,
+    uploadProgress,
     gridInfo,
     addImages,
     replaceImages,

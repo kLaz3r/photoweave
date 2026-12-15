@@ -6,6 +6,7 @@ import { primaryButtonClass } from "./step-styles";
 
 interface UploadStepProps {
   images: Array<{ previewUrl: string; id: string; size?: number }>;
+  uploadProgress: { completed: number; total: number } | null;
   onFiles: (files: File[]) => void;
   onReplace: (files: File[]) => void;
   onRemove: (id: string) => void;
@@ -18,6 +19,7 @@ interface UploadStepProps {
 
 export function UploadStep({
   images,
+  uploadProgress,
   onFiles,
   onReplace,
   onRemove,
@@ -39,6 +41,7 @@ export function UploadStep({
 
       <ImageUploader
         images={images}
+        uploadProgress={uploadProgress}
         onFiles={onFiles}
         onReplace={onReplace}
         onRemove={onRemove}

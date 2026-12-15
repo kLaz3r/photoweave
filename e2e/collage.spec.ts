@@ -303,6 +303,146 @@ test("shuffle rearranges photos and template-specific controls appear", async ({
   expect(runtimeErrors).toEqual([]);
 });
 
+test("formats and corrupted files are handled gracefully", async ({ page }) => {
+  const runtimeErrors: string[] = [];
+  page.on("pageerror", (error) => runtimeErrors.push(error.message));
+
+  await page.goto("/collage");
+  await page.locator('input[type="file"]').last().setInputFiles([
+    {
+      name: "photo.webp",
+      mimeType: "image/webp",
+      buffer: fs.readFileSync(
+        path.join(process.cwd(), "public/samples/photo-1.webp"),
+      ),
+    },
+    {
+      name: "graphic.png",
+      mimeType: "image/png",
+      buffer: fs.readFileSync(
+        path.join(process.cwd(), "public/web-app-manifest-192x192.png"),
+      ),
+    },
+    {
+      name: "large.jpg",
+      mimeType: "image/jpeg",
+      buffer: fs.readFileSync(
+        path.join(process.cwd(), "public/hero-photo.jpg"),
+      ),
+    },
+    {
+      name: "corrupt.heic",
+      mimeType: "image/heic",
+      buffer: Buffer.from("this is not a real heic image"),
+    },
+    {
+      name: "corrupt.jpg",
+      mimeType: "image/jpeg",
+      buffer: Buffer.from("broken jpeg data"),
+    },
+  ]);
+
+  await expect(page.getByAltText("Collage preview")).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.getByText("3 photos").first()).toBeVisible();
+  await expect(page.getByText(/could not be read as images/i)).toBeVisible();
+  // Valid images still work for export
+  await page.getByRole("button", { name: "Continue to layout →" }).click();
+  await expect(page.getByRole("region", { name: /Template library/i })).toBeVisible();
+
+  expect(runtimeErrors).toEqual([]);
+});
+
+test("large upload batch of 50 photos stays usable", async ({ page }) => {
+  test.setTimeout(120_000);
+  const runtimeErrors: string[] = [];
+  page.on("pageerror", (error) => runtimeErrors.push(error.message));
+
+  await page.goto("/collage");
+  const sample = path.join(process.cwd(), "public/samples/photo-1.webp");
+  await page
+    .locator('input[type="file"]')
+    .last()
+    .setInputFiles(Array.from({ length: 50 }, () => sample));
+
+  await expect(page.getByAltText("Collage preview")).toBeVisible({
+    timeout: 45_000,
+  });
+  await expect(page.getByText("50 photos").first()).toBeVisible();
+  await page.getByRole("button", { name: "Continue to layout →" }).click();
+  const library = page.getByRole("region", { name: /Template library/i });
+  await library.getByRole("button", { name: /^Photo Wall —/ }).click();
+  await page.waitForTimeout(1200);
+  await expect(page.getByAltText("Collage preview")).toBeVisible();
+
+  expect(runtimeErrors).toEqual([]);
+});
+
+test("mobile editor flow works on a small screen", async ({ page }) => {
+  test.setTimeout(90_000);
+  const runtimeErrors: string[] = [];
+  page.on("pageerror", (error) => runtimeErrors.push(error.message));
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  await page.goto("/collage");
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth + 1,
+  );
+  expect(overflow).toBe(false);
+
+  await page.locator('input[type="file"]').last().setInputFiles(sampleImages);
+  await expect(page.getByAltText("Collage preview")).toBeVisible({
+    timeout: 20_000,
+  });
+  await page.getByRole("button", { name: "Continue to layout →" }).click();
+  const library = page.getByRole("region", { name: /Template library/i });
+  await library.getByRole("button", { name: /^Polaroid —/ }).click();
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Continue to customize →" }).click();
+  await expect(page.locator("#spacing-slider")).toBeVisible();
+  await page.getByRole("button", { name: "Continue to export →" }).click();
+  await page.getByRole("button", { name: /A4 printing/ }).scrollIntoViewIfNeeded();
+  await page.getByRole("button", { name: /A4 printing/ }).click();
+  await expect(page.getByText("2480 × 3508 px").first()).toBeVisible();
+
+  const mobileOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth + 1,
+  );
+  expect(mobileOverflow).toBe(false);
+  expect(runtimeErrors).toEqual([]);
+});
+
+test("keyboard accessibility: skip link, focus ring and crop dialog escape", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.keyboard.press("Tab");
+  const skip = page.getByRole("link", { name: "Skip to content" });
+  await expect(skip).toBeFocused();
+  await expect(skip).toBeVisible();
+
+  await page.goto("/collage");
+  await page.locator('input[type="file"]').last().setInputFiles(sampleImages);
+  await expect(page.getByAltText("Collage preview")).toBeVisible({
+    timeout: 20_000,
+  });
+
+  // Preview photo block is keyboard-selectable
+  const firstBlock = page
+    .locator('div[role="button"][aria-label^="Photo "]')
+    .first();
+  await firstBlock.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Selected:")).toBeVisible();
+  await page.getByRole("button", { name: "Adjust crop" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});
+
 test("landing and about pages render with navigation", async ({ page }) => {
   const runtimeErrors: string[] = [];
   page.on("pageerror", (error) => runtimeErrors.push(error.message));

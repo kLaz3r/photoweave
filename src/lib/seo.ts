@@ -61,8 +61,11 @@ export const socialProfiles = rawSocialProfiles
 
 export const openGraphImages = [
   {
-    url: absoluteUrl("/hero-photo.jpg"),
+    url: absoluteUrl("/og-image.jpg"),
     alt: siteMetadata.heroImageAlt,
+    width: 1400,
+    height: 735,
+    type: "image/jpeg",
   },
 ];
 
