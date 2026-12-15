@@ -33,6 +33,7 @@ export default function CollagePage() {
     isPreviewLoading,
     isGenerating,
     progress,
+    lastExport,
     gridInfo,
     addImages,
     replaceImages,
@@ -474,6 +475,8 @@ export default function CollagePage() {
                 updateConfig={updateConfig}
                 imageCount={images.length}
                 isGenerating={isGenerating}
+                progress={progress}
+                lastExport={lastExport}
                 onExport={() => void exportCollage()}
                 onBack={() => setStep(3)}
               />

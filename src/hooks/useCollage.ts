@@ -6,11 +6,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   CollageConfig,
+  ExportResult,
   ImageBlock,
   ImageCrop,
   LoadedImage,
 } from "~/lib/collage/config";
 import { DEFAULT_COLLAGE_CONFIG } from "~/lib/collage/config";
+import { formatFileSize } from "~/lib/collage/export-options";
 import {
   clearFaceDetectionCache,
   generatePreview,
@@ -59,6 +61,7 @@ export function useCollage() {
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [lastExport, setLastExport] = useState<ExportResult | null>(null);
   const [previewNonce, setPreviewNonce] = useState(0);
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewTokenRef = useRef(0);
@@ -417,6 +420,7 @@ export function useCollage() {
 
       setIsGenerating(true);
       setProgress(0);
+      setLastExport(null);
 
       let bitmap: ImageBitmap | null = null;
       try {
@@ -437,7 +441,11 @@ export function useCollage() {
         const fmt = outputFormat ?? config.outputFormat;
 
         // JPEG has no alpha channel; flatten transparent backgrounds onto white.
-        if (fmt === "jpeg" && colorHasAlpha(config.backgroundColor)) {
+        if (
+          fmt === "jpeg" &&
+          (config.transparentBackground ||
+            colorHasAlpha(config.backgroundColor))
+        ) {
           ctx.fillStyle = "#ffffff";
           ctx.fillRect(0, 0, canvas.width, canvas.height);
         }
@@ -448,8 +456,23 @@ export function useCollage() {
         const ext = fmt === "png" ? ".png" : ".jpg";
         const filename = `photoweave-collage${ext}`;
 
-        await downloadCanvas(canvas, fmt, filename);
-        toast.success("Collage exported!");
+        const bytes = await downloadCanvas(
+          canvas,
+          fmt,
+          filename,
+          config.exportQuality / 100,
+        );
+        const result: ExportResult = {
+          filename,
+          width: canvas.width,
+          height: canvas.height,
+          bytes,
+          format: fmt,
+        };
+        setLastExport(result);
+        toast.success(
+          `Exported ${filename} · ${canvas.width} × ${canvas.height} px · ${formatFileSize(bytes)}`,
+        );
       } catch (err) {
         console.error("Export failed:", err);
         toast.error(
@@ -474,6 +497,7 @@ export function useCollage() {
     isPreviewLoading,
     isGenerating,
     progress,
+    lastExport,
     gridInfo,
     addImages,
     replaceImages,

@@ -53,6 +53,61 @@ test("collage editor: upload, layouts, remove/undo, export", async ({
   expect(downloadPath).not.toBeNull();
   if (!downloadPath) throw new Error("Download did not produce a file");
   expect(fs.statSync(downloadPath).size).toBeGreaterThan(1000);
+  const exportStatus = page.getByRole("status", { name: "Export success" });
+  await expect(exportStatus).toContainText("Download complete");
+  await expect(exportStatus).toContainText("photoweave-collage.jpg");
+
+  expect(runtimeErrors).toEqual([]);
+});
+
+test("export presets, transparent PNG, estimated size and success feedback", async ({
+  page,
+}) => {
+  const runtimeErrors: string[] = [];
+  page.on("pageerror", (error) => runtimeErrors.push(error.message));
+
+  await page.goto("/collage");
+  await page.locator('input[type="file"]').last().setInputFiles(sampleImages);
+  await expect(page.getByAltText("Collage preview")).toBeVisible({
+    timeout: 20_000,
+  });
+  await page.getByRole("button", { name: "Continue to layout →" }).click();
+  await page.getByRole("button", { name: "Continue to customize →" }).click();
+  await page.getByRole("button", { name: "Continue to export →" }).click();
+
+  // Preset buttons set actual output dimensions + DPI
+  await page.getByRole("button", { name: /A4 printing/ }).click();
+  await expect(page.getByText("2480 × 3508 px").first()).toBeVisible();
+  await expect(page.getByText("300 DPI").first()).toBeVisible();
+
+  await page.getByRole("button", { name: /4 × 6 photo/ }).click();
+  await expect(page.getByText("1200 × 1800 px").first()).toBeVisible();
+
+  // Transparent PNG controls
+  await page.getByRole("button", { name: /^PNG/ }).click();
+  const transparent = page.locator("#transparent-background-toggle");
+  await expect(transparent).toBeVisible();
+  await transparent.check();
+  await expect(page.getByText(/100% lossless PNG/)).toBeVisible();
+  await expect(page.getByText(/Estimated file size/)).toBeVisible();
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 30_000 }),
+    page.getByRole("button", { name: /Download Collage \(PNG\)/ }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("photoweave-collage.png");
+  const filePath = await download.path();
+  expect(filePath).not.toBeNull();
+  if (!filePath) throw new Error("PNG download did not produce a file");
+  expect(fs.statSync(filePath).size).toBeGreaterThan(1000);
+  await expect(
+    page.getByRole("status", { name: "Export success" }),
+  ).toContainText("1200 × 1800 px");
+
+  // JPEG quality slider
+  await page.getByRole("button", { name: /^JPEG/ }).click();
+  await page.locator("#export-quality-slider").fill("70");
+  await expect(page.getByText(/70% JPEG/)).toBeVisible();
 
   expect(runtimeErrors).toEqual([]);
 });

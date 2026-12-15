@@ -724,7 +724,7 @@ async function compositeOntoCanvas(
   // Background
   const rgba = parseColorRGBA(config.backgroundColor);
   const hasAlpha = colorHasAlpha(config.backgroundColor);
-  if (rgba.a === 0) {
+  if (config.transparentBackground || rgba.a === 0) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
   } else {
     if (rgba.a < 255 || hasAlpha) {

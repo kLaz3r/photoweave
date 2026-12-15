@@ -6,6 +6,7 @@ interface ExportButtonProps {
   imageCount: number;
   isGenerating: boolean;
   outputFormat: "jpeg" | "png";
+  progress?: number;
   onExport: () => void;
 }
 
@@ -13,6 +14,7 @@ export const ExportButton = memo(function ExportButton({
   imageCount,
   isGenerating,
   outputFormat,
+  progress = 0,
   onExport,
 }: ExportButtonProps) {
   const disabled = imageCount < 2 || isGenerating;
@@ -30,7 +32,9 @@ export const ExportButton = memo(function ExportButton({
       onClick={onExport}
     >
       {isGenerating
-        ? "Exporting…"
+        ? progress > 0
+          ? `Exporting… ${progress}%`
+          : "Preparing export…"
         : `Download Collage (${outputFormat.toUpperCase()})`}
     </button>
   );

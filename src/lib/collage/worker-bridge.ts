@@ -108,18 +108,21 @@ export async function generateCollageWithWorker(
 }
 
 /**
- * Download a canvas as a file.
+ * Download a canvas as a file. Returns the encoded byte size.
  */
 export async function downloadCanvas(
   canvas: HTMLCanvasElement,
   format: "jpeg" | "png",
   filename: string,
-): Promise<void> {
+  jpegQuality = 0.9,
+): Promise<number> {
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
       (b) => (b ? resolve(b) : reject(new Error("Canvas toBlob failed"))),
       format === "png" ? "image/png" : "image/jpeg",
-      format === "jpeg" ? 0.95 : undefined,
+      format === "jpeg"
+        ? Math.max(0.5, Math.min(1, jpegQuality))
+        : undefined,
     );
   });
 
@@ -131,4 +134,5 @@ export async function downloadCanvas(
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 100);
+  return blob.size;
 }

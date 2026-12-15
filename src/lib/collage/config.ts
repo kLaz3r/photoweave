@@ -42,6 +42,10 @@ export interface CollageConfig {
   borderColor: string;
   cornerRadius: number; // 0–100 relative corner rounding
   outputFormat: OutputFormat;
+  /** JPEG quality 50–100 (PNG is always lossless). */
+  exportQuality: number;
+  /** Export PNG with a transparent canvas background. */
+  transparentBackground: boolean;
   faceAwareCropping: boolean;
   faceMargin: number; // 0–0.3, default 0.08
   pretrimBorders: boolean;
@@ -57,6 +61,14 @@ export interface CollageConfig {
   decorations: boolean;
   centerPhoto: boolean;
   mosaicText: string;
+}
+
+export interface ExportResult {
+  filename: string;
+  width: number;
+  height: number;
+  bytes: number;
+  format: OutputFormat;
 }
 
 export interface ImageBlock {
@@ -115,6 +127,8 @@ export const DEFAULT_COLLAGE_CONFIG: CollageConfig = {
   borderColor: "#FFFFFF",
   cornerRadius: 0,
   outputFormat: "jpeg",
+  exportQuality: 90,
+  transparentBackground: false,
   faceAwareCropping: false,
   faceMargin: 0.08,
   pretrimBorders: false,
