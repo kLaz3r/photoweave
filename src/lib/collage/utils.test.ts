@@ -8,6 +8,7 @@ import { createSeededRandom, hashString } from "./random";
 import { effectiveDimensions, spacingToPixels } from "./dimensions";
 import { DEFAULT_COLLAGE_CONFIG } from "./config";
 import { computeFaceCropRect } from "./face-crop";
+import { isMediaPipeInfoLog } from "./face-detection";
 
 describe("color-utils", () => {
   it("parses 6- and 8-digit hex colors", () => {
@@ -109,5 +110,38 @@ describe("computeFaceCropRect", () => {
   it("returns null without faces or source", () => {
     expect(computeFaceCropRect(4000, 3000, 500, 300, [])).toBeNull();
     expect(computeFaceCropRect(0, 3000, 500, 300, [face])).toBeNull();
+  });
+});
+
+describe("isMediaPipeInfoLog", () => {
+  it("filters benign MediaPipe info/warning lines", () => {
+    expect(
+      isMediaPipeInfoLog([
+        "INFO: Created TensorFlow Lite XNNPACK delegate for CPU.",
+      ]),
+    ).toBe(true);
+    expect(
+      isMediaPipeInfoLog([
+        "I1215 17:39:48.368999 2136208 gl_context_webgl.cc:91] Couldn't create webGL 2 context.",
+      ]),
+    ).toBe(true);
+    expect(
+      isMediaPipeInfoLog([
+        "W1215 17:39:48.371000 2136208 gl_context_webgl.cc:116] Creating a context with WebGL 2 failed",
+      ]),
+    ).toBe(true);
+    expect(isMediaPipeInfoLog(["Graph successfully started running."])).toBe(
+      true,
+    );
+  });
+
+  it("does not filter real errors", () => {
+    expect(
+      isMediaPipeInfoLog(["ERROR: something went wrong in MediaPipe"]),
+    ).toBe(false);
+    expect(isMediaPipeInfoLog([new Error("boom")])).toBe(false);
+    expect(isMediaPipeInfoLog(["Uncaught TypeError: x is undefined"])).toBe(
+      false,
+    );
   });
 });

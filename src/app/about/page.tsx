@@ -19,51 +19,43 @@ export default function AboutPage() {
             <h2 className="font-display text-primary mb-6 text-3xl md:text-4xl">
               The application
             </h2>
-            <div className="prose prose-lg text-text max-w-none">
-              <p className="mb-6 text-lg leading-relaxed md:text-xl">
-                This is PhotoWeave, a simple, automatic collage generator. We
-                use Face Detection algorithms to crop the photos to fit in the
-                layout without cutting out people&apos;s faces automatically.
-                You can choose the layout and resolution of the collage, as well
-                as the File Type and order of the photos, with a nice and fast
-                low res preview of the final collage.
+            <div className="prose prose-lg text-text max-w-none space-y-6">
+              <p className="text-lg leading-relaxed md:text-xl">
+                PhotoWeave is a free, browser-based photo collage generator.
+                Pick your photos, choose a layout — Masonry, Grid, Scattered,
+                Centered or Spiral — and customize the canvas size, spacing,
+                background, shadows, borders and text overlays. Photos can be
+                reordered, shuffled or sorted by date, and changes can be undone
+                or redone at any time.
               </p>
               <p className="text-lg leading-relaxed md:text-xl">
-                Note that the preview may not be fully representative of the
-                final collage as it is rendered at a low resolution to be fast
-                and resource efficient, as so, the collage layout may be
-                different due to rounding errors in the packing algorithm due to
-                the low resolution.
-              </p>
-            </div>
-          </section>
-
-          {/* About the Developer Section */}
-          <section className="mb-16">
-            <h2 className="font-display text-primary mb-6 text-3xl md:text-4xl">
-              The developer
-            </h2>
-            <div className="prose prose-lg text-text max-w-none">
-              <p className="mb-6 text-lg leading-relaxed md:text-xl">
-                Hello, I am Stefan, a fresh computer science graduate with a
-                knack for design and web development, and generally everything
-                related to tech and computers. This is my small little app,
-                currently in Early stages of development, but planning to
-                eventually make into a real, scalable app.
+                Everything is processed locally in your browser — your photos
+                are never uploaded to a server. Collages can be exported at full
+                resolution as JPEG or PNG, in pixel dimensions or print sizes in
+                millimetres at up to 300 DPI. The live preview is rendered at a
+                lower resolution for speed, so layout positions may differ
+                slightly from the final export due to rounding.
               </p>
               <p className="text-lg leading-relaxed md:text-xl">
-                I am currently experimenting and finding out how to architect
-                and properly develop a real app, so if you have any feedback,
-                feel free to contact me on any of the following platforms:
+                Face-aware cropping is optional. When enabled, it uses
+                MediaPipe&apos;s face detector to center faces when fitting
+                photos into the layout, falling back to standard center cropping
+                if no faces are found. The detector is loaded from a CDN on
+                first use and requires an internet connection and WebGL support.
+              </p>
+              <p className="text-lg leading-relaxed md:text-xl">
+                Very large canvases above 60 megapixels are blocked from export
+                to avoid exceeding browser canvas and memory limits; lower the
+                DPI or choose a smaller print size for very large projects.
               </p>
             </div>
           </section>
 
           {/* Contact Section */}
           <section>
-            <h3 className="font-display text-accent mb-8 text-2xl md:text-3xl">
-              Contact me
-            </h3>
+            <h2 className="font-display text-primary mb-6 text-3xl md:text-4xl">
+              Contact
+            </h2>
             <div className="grid grid-cols-1 gap-8 md:grid-cols-3">
               <div className={CONTACT_CARD_CLASS}>
                 <Link
@@ -75,9 +67,9 @@ export default function AboutPage() {
                   <div className="bg-accent/10 group-hover:bg-accent/20 rounded-full p-6 transition-colors duration-300">
                     <FaLinkedin className="text-accent text-4xl" />
                   </div>
-                  <h4 className="font-display text-primary text-xl">
+                  <h3 className="font-display text-primary text-xl">
                     LinkedIn
-                  </h4>
+                  </h3>
                   <p className="text-accent text-sm opacity-80">
                     stefan-nasturas
                   </p>
@@ -94,7 +86,7 @@ export default function AboutPage() {
                   <div className="bg-accent/10 group-hover:bg-accent/20 rounded-full p-6 transition-colors duration-300">
                     <FaGithub className="text-accent text-4xl" />
                   </div>
-                  <h4 className="font-display text-primary text-xl">GitHub</h4>
+                  <h3 className="font-display text-primary text-xl">GitHub</h3>
                   <p className="text-accent text-sm opacity-80">kLaz3r</p>
                 </Link>
               </div>
@@ -109,9 +101,9 @@ export default function AboutPage() {
                   <div className="bg-accent/10 group-hover:bg-accent/20 rounded-full p-6 transition-colors duration-300">
                     <FaGlobe className="text-accent text-4xl" />
                   </div>
-                  <h4 className="font-display text-primary text-xl">
+                  <h3 className="font-display text-primary text-xl">
                     Portfolio
-                  </h4>
+                  </h3>
                   <p className="text-accent text-sm opacity-80">
                     stefannasturas.com
                   </p>

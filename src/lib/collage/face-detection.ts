@@ -44,28 +44,85 @@ const MEDIAPIPE_WASM_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision
 const FACE_MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
 
+// MediaPipe's WASM runtime routes benign info/warning logs through
+// console.error. Next.js's dev overlay treats every console.error as an error,
+// so filter these specific diagnostic lines while MediaPipe is running.
+const MEDIAPIPE_LOG_RE =
+  /^(?:(?:INFO|WARNING):\s*|[IW]\d{4}\s\d{2}:\d{2}:\d{2}|Graph successfully started running\.?$)/;
+
+export function isMediaPipeInfoLog(args: unknown[]): boolean {
+  const first = args[0];
+  return typeof first === "string" && MEDIAPIPE_LOG_RE.test(first.trim());
+}
+
+type ConsoleMethod = "log" | "warn" | "error";
+
+let suppressionDepth = 0;
+let savedConsole: Partial<
+  Record<ConsoleMethod, (...data: unknown[]) => void>
+> = {};
+
+function beginLogSuppression() {
+  if (suppressionDepth === 0) {
+    const methods: ConsoleMethod[] = ["log", "warn", "error"];
+    for (const method of methods) {
+      const original = console[method] as (...data: unknown[]) => void;
+      savedConsole[method] = original;
+      console[method] = (...args: unknown[]) => {
+        if (isMediaPipeInfoLog(args)) return;
+        original.apply(console, args);
+      };
+    }
+  }
+  suppressionDepth++;
+}
+
+function endLogSuppression() {
+  suppressionDepth = Math.max(0, suppressionDepth - 1);
+  if (suppressionDepth === 0) {
+    (Object.keys(savedConsole) as ConsoleMethod[]).forEach((method) => {
+      const original = savedConsole[method];
+      if (original) console[method] = original;
+    });
+    savedConsole = {};
+  }
+}
+
+async function withSuppressedMediaPipeLogs<T>(
+  fn: () => T | Promise<T>,
+): Promise<T> {
+  beginLogSuppression();
+  try {
+    return await fn();
+  } finally {
+    endLogSuppression();
+  }
+}
+
 async function createDetector(): Promise<DetectorLike> {
-  // Load the prebuilt browser bundle from the pinned CDN. Bundling
-  // @mediapipe/tasks-vision directly fails under Turbopack because its bundle
-  // contains dynamic imports that the bundler cannot statically resolve.
-  const moduleUrl = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}/vision_bundle.mjs`;
-  const mpVision = (await import(
-    /* webpackIgnore: true */ /* turbopackIgnore: true */ moduleUrl
-  )) as VisionModule;
-  const { FilesetResolver, FaceDetector: FDP } = mpVision;
+  return withSuppressedMediaPipeLogs(async () => {
+    // Load the prebuilt browser bundle from the pinned CDN. Bundling
+    // @mediapipe/tasks-vision directly fails under Turbopack because its bundle
+    // contains dynamic imports that the bundler cannot statically resolve.
+    const moduleUrl = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}/vision_bundle.mjs`;
+    const mpVision = (await import(
+      /* webpackIgnore: true */ /* turbopackIgnore: true */ moduleUrl
+    )) as VisionModule;
+    const { FilesetResolver, FaceDetector: FDP } = mpVision;
 
-  const fileset = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
+    const fileset = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
 
-  const detector = await FDP.createFromOptions(fileset, {
-    baseOptions: {
-      modelAssetPath: FACE_MODEL_URL,
-      delegate: "CPU",
-    },
-    runningMode: "IMAGE",
-    minDetectionConfidence: 0.5,
+    const detector = await FDP.createFromOptions(fileset, {
+      baseOptions: {
+        modelAssetPath: FACE_MODEL_URL,
+        delegate: "CPU",
+      },
+      runningMode: "IMAGE",
+      minDetectionConfidence: 0.5,
+    });
+
+    return detector;
   });
-
-  return detector;
 }
 
 /** Load MediaPipe FaceDetector lazily and cache the in-flight promise. */
@@ -101,7 +158,9 @@ export async function detectFaces(
   if (typeof document === "undefined") return [];
 
   const detector = await getDetector();
-  const result = detector.detect(canvas as HTMLCanvasElement);
+  const result = await withSuppressedMediaPipeLogs(() =>
+    detector.detect(canvas as HTMLCanvasElement),
+  );
 
   return (result.detections ?? []).map((d) => ({
     x1: d.boundingBox?.originX ?? 0,
