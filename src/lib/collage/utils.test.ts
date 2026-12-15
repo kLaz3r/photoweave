@@ -9,6 +9,12 @@ import { effectiveDimensions, spacingToPixels } from "./dimensions";
 import { DEFAULT_COLLAGE_CONFIG } from "./config";
 import { computeFaceCropRect } from "./face-crop";
 import { isMediaPipeInfoLog } from "./face-detection";
+import {
+  clampCrop,
+  getDisplayDimensions,
+  normalizeRotation,
+  transformFaceForRotation,
+} from "./image-transforms";
 
 describe("color-utils", () => {
   it("parses 6- and 8-digit hex colors", () => {
@@ -110,6 +116,70 @@ describe("computeFaceCropRect", () => {
   it("returns null without faces or source", () => {
     expect(computeFaceCropRect(4000, 3000, 500, 300, [])).toBeNull();
     expect(computeFaceCropRect(0, 3000, 500, 300, [face])).toBeNull();
+  });
+});
+
+describe("image transforms", () => {
+  it("normalizes rotations to 0/90/180/270", () => {
+    expect(normalizeRotation(0)).toBe(0);
+    expect(normalizeRotation(450)).toBe(90);
+    expect(normalizeRotation(-90)).toBe(270);
+    expect(normalizeRotation(540)).toBe(180);
+  });
+
+  it("swaps display dimensions for quarter turns", () => {
+    expect(
+      getDisplayDimensions({ width: 400, height: 300, rotation: 0 }),
+    ).toEqual({ width: 400, height: 300, aspect: 400 / 300 });
+    expect(
+      getDisplayDimensions({ width: 400, height: 300, rotation: 90 }),
+    ).toEqual({ width: 300, height: 400, aspect: 0.75 });
+    expect(
+      getDisplayDimensions({ width: 400, height: 300, rotation: 270 }),
+    ).toEqual({ width: 300, height: 400, aspect: 0.75 });
+  });
+
+  it("clamps crop zoom and pan center into valid bounds", () => {
+    expect(clampCrop({ zoom: 0.5, centerX: 0, centerY: 1 })).toEqual({
+      zoom: 1,
+      centerX: 0.5,
+      centerY: 0.5,
+    });
+    expect(clampCrop({ zoom: 2, centerX: 0, centerY: 1 })).toEqual({
+      zoom: 2,
+      centerX: 0.25,
+      centerY: 0.75,
+    });
+    expect(clampCrop({ zoom: 10, centerX: 0.5, centerY: 0.5 })).toEqual({
+      zoom: 4,
+      centerX: 0.5,
+      centerY: 0.5,
+    });
+  });
+
+  it("maps face boxes into rotated coordinates", () => {
+    const face = { x1: 10, y1: 20, x2: 30, y2: 40, score: 0.9 };
+    expect(transformFaceForRotation(face, 90, 100, 200)).toEqual({
+      ...face,
+      x1: 160,
+      y1: 10,
+      x2: 180,
+      y2: 30,
+    });
+    expect(transformFaceForRotation(face, 180, 100, 200)).toEqual({
+      ...face,
+      x1: 70,
+      y1: 160,
+      x2: 90,
+      y2: 180,
+    });
+    expect(transformFaceForRotation(face, 270, 100, 200)).toEqual({
+      ...face,
+      x1: 20,
+      y1: 70,
+      x2: 40,
+      y2: 90,
+    });
   });
 });
 

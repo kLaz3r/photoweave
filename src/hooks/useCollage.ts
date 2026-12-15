@@ -4,12 +4,21 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CollageConfig, LoadedImage } from "~/lib/collage/config";
+import type {
+  CollageConfig,
+  ImageBlock,
+  ImageCrop,
+  LoadedImage,
+} from "~/lib/collage/config";
 import { DEFAULT_COLLAGE_CONFIG } from "~/lib/collage/config";
 import {
   clearFaceDetectionCache,
   generatePreview,
 } from "~/lib/collage/collage-generator";
+import {
+  clampCrop,
+  normalizeRotation,
+} from "~/lib/collage/image-transforms";
 import {
   generateCollageWithWorker,
   downloadCanvas,
@@ -46,6 +55,7 @@ export function useCollage() {
   const [previewCanvas, setPreviewCanvas] = useState<HTMLCanvasElement | null>(
     null,
   );
+  const [previewBlocks, setPreviewBlocks] = useState<ImageBlock[]>([]);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -137,6 +147,7 @@ export function useCollage() {
 
     if (images.length < 2) {
       setPreviewCanvas(null);
+      setPreviewBlocks([]);
       setIsPreviewLoading(false);
       return;
     }
@@ -146,9 +157,10 @@ export function useCollage() {
       setIsPreviewLoading(true);
       void (async () => {
         try {
-          const canvas = await generatePreview(images, config);
+          const { canvas, blocks } = await generatePreview(images, config);
           if (token !== previewTokenRef.current) return;
           setPreviewCanvas(canvas);
+          setPreviewBlocks(blocks);
         } catch (err) {
           if (token !== previewTokenRef.current) return;
           console.error("Preview failed:", err);
@@ -279,6 +291,64 @@ export function useCollage() {
     [pushAction],
   );
 
+  /** Swap the photos at two layout positions (drag-and-drop in preview). */
+  const swapImages = useCallback(
+    (from: number, to: number) => {
+      if (from === to) return;
+      if (
+        from < 0 ||
+        to < 0 ||
+        from >= stateRef.current.images.length ||
+        to >= stateRef.current.images.length
+      ) {
+        return;
+      }
+      pushAction(stateRef.current);
+      setImages((prev) => {
+        if (from >= prev.length || to >= prev.length) return prev;
+        const arr = [...prev];
+        const fromImg = arr[from];
+        const toImg = arr[to];
+        if (!fromImg || !toImg) return prev;
+        arr[from] = toImg;
+        arr[to] = fromImg;
+        return arr;
+      });
+    },
+    [pushAction],
+  );
+
+  const rotateImage = useCallback(
+    (imageId: string, delta: number) => {
+      if (!stateRef.current.images.some((img) => img.id === imageId)) return;
+      pushAction(stateRef.current);
+      setImages((prev) =>
+        prev.map((img) =>
+          img.id === imageId
+            ? {
+                ...img,
+                rotation: normalizeRotation((img.rotation ?? 0) + delta),
+              }
+            : img,
+        ),
+      );
+    },
+    [pushAction],
+  );
+
+  const setImageCrop = useCallback(
+    (imageId: string, crop: ImageCrop) => {
+      if (!stateRef.current.images.some((img) => img.id === imageId)) return;
+      pushAction(stateRef.current);
+      setImages((prev) =>
+        prev.map((img) =>
+          img.id === imageId ? { ...img, crop: clampCrop(crop) } : img,
+        ),
+      );
+    },
+    [pushAction],
+  );
+
   const shuffleImages = useCallback(() => {
     pushAction(stateRef.current);
     setImages((prev) => {
@@ -387,6 +457,7 @@ export function useCollage() {
     config,
     setConfig: setConfigWithHistory,
     previewCanvas,
+    previewBlocks,
     isPreviewLoading,
     isGenerating,
     progress,
@@ -396,6 +467,9 @@ export function useCollage() {
     removeImage,
     removeImagesFromEnd,
     reorderImages,
+    swapImages,
+    rotateImage,
+    setImageCrop,
     shuffleImages,
     sortImagesChronologically,
     clearImages,

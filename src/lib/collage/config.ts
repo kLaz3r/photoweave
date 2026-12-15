@@ -40,6 +40,15 @@ export interface ImageBlock {
   imageIndex: number;
 }
 
+export type ImageRotation = 0 | 90 | 180 | 270;
+
+/** Non-destructive crop: zoom >= 1 and normalized center in rotated coords. */
+export interface ImageCrop {
+  zoom: number;
+  centerX: number;
+  centerY: number;
+}
+
 export interface LoadedImage {
   /** Stable identifier used for React keys and face-detection caches. */
   id: string;
@@ -48,6 +57,8 @@ export interface LoadedImage {
   height: number;
   aspect: number;
   file: File;
+  rotation?: ImageRotation;
+  crop?: ImageCrop;
 }
 
 export const DEFAULT_COLLAGE_CONFIG: CollageConfig = {

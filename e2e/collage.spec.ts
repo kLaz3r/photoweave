@@ -57,6 +57,68 @@ test("collage editor: upload, layouts, remove/undo, export", async ({
   expect(runtimeErrors).toEqual([]);
 });
 
+test("preview workspace: select, rotate, crop, zoom, swap, remove", async ({
+  page,
+}) => {
+  const runtimeErrors: string[] = [];
+  page.on("pageerror", (error) => runtimeErrors.push(error.message));
+
+  await page.goto("/collage");
+  await page.locator('input[type="file"]').last().setInputFiles(sampleImages);
+  const previewImage = page.getByAltText("Collage preview");
+  await expect(previewImage).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(500);
+
+  const blocks = page.locator('div[role="button"][aria-label^="Photo "]');
+  await expect(blocks).toHaveCount(3);
+
+  // Select + rotate
+  await blocks.nth(0).click();
+  await expect(page.getByText("Selected:")).toBeVisible();
+  await page.getByRole("button", { name: "Rotate right" }).click();
+  await expect(blocks.nth(0)).toContainText("90°");
+  await page.waitForTimeout(400);
+
+  // Adjust crop dialog
+  await page.getByRole("button", { name: "Adjust crop" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.locator("#crop-zoom").fill("1.5");
+  await page.getByRole("button", { name: "Apply crop" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.waitForTimeout(400);
+
+  // Zoom + fit
+  const zoomLabel = page.getByTitle("Zoom relative to fit-to-screen");
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await expect(zoomLabel).toHaveText("125%");
+  await page.getByRole("button", { name: "Fit", exact: true }).click();
+  await expect(zoomLabel).toHaveText("100%");
+
+  // Drag to swap first two photos
+  const box0 = await blocks.nth(0).boundingBox();
+  const box1 = await blocks.nth(1).boundingBox();
+  if (!box0 || !box1) throw new Error("Preview blocks are not visible");
+  await page.mouse.move(box0.x + box0.width / 2, box0.y + box0.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    box1.x + box1.width / 2,
+    box1.y + box1.height / 2,
+    { steps: 10 },
+  );
+  await page.mouse.up();
+  await expect
+    .poll(() => blocks.nth(0).getAttribute("aria-label"))
+    .toBe("Photo 1: web-app-manifest-192x192.png");
+
+  // Remove selected photo + undo
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(blocks).toHaveCount(2);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(blocks).toHaveCount(3);
+
+  expect(runtimeErrors).toEqual([]);
+});
+
 test("landing and about pages render with navigation", async ({ page }) => {
   const runtimeErrors: string[] = [];
   page.on("pageerror", (error) => runtimeErrors.push(error.message));

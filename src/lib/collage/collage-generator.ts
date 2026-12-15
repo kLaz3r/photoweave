@@ -19,6 +19,14 @@ import { renderTextOverlays } from "./text-overlay";
 import { createCanvas, get2dContext } from "./canvas-utils";
 import type { AnyCanvas } from "./canvas-utils";
 import { effectiveDimensions, spacingToPixels } from "./dimensions";
+import {
+  createRotatedSource,
+  cropSource,
+  getDisplayDimensions,
+  getImageCrop,
+  getImageRotation,
+  transformFaceForRotation,
+} from "./image-transforms";
 
 // Dynamic import for face detection so workers don't pull in MediaPipe.
 let _detectFaces:
@@ -160,30 +168,39 @@ async function prerenderImage(
   config: CollageConfig,
   knownFaces?: Record<string, FaceDetection[]>,
 ): Promise<ImageBitmap> {
-  // Pre-trim borders if requested, otherwise read directly from the bitmap.
-  let srcCanvas: AnyCanvas;
-  let trimLeft = 0;
-  let trimTop = 0;
+  const rotation = getImageRotation(img);
+  const crop = getImageCrop(img);
+
+  // Pipeline: rotate -> crop -> pre-trim borders. Track source offsets so
+  // cached face boxes (stored in original bitmap coordinates) stay aligned.
+  const rotated = createRotatedSource(img.bitmap, rotation);
+  const cropped = cropSource(rotated.canvas, crop);
+  let srcCanvas: AnyCanvas = cropped.canvas;
+  let faceOffsetX = cropped.offsetX;
+  let faceOffsetY = cropped.offsetY;
 
   if (config.pretrimBorders) {
-    const raw = createCanvas(img.width, img.height);
-    const rctx = get2dContext(raw);
-    rctx.drawImage(img.bitmap, 0, 0);
-    const bounds = trimBorders(raw);
-    trimLeft = bounds.left;
-    trimTop = bounds.top;
+    const bounds = trimBorders(srcCanvas);
     const newW = Math.max(1, bounds.right - bounds.left);
     const newH = Math.max(1, bounds.bottom - bounds.top);
-    if (newW === img.width && newH === img.height) {
-      srcCanvas = raw;
-    } else {
+    if (newW !== srcCanvas.width || newH !== srcCanvas.height) {
       const trimmed = createCanvas(newW, newH);
       const tctx = get2dContext(trimmed);
-      tctx.drawImage(raw, bounds.left, bounds.top, newW, newH, 0, 0, newW, newH);
+      tctx.drawImage(
+        srcCanvas,
+        bounds.left,
+        bounds.top,
+        newW,
+        newH,
+        0,
+        0,
+        newW,
+        newH,
+      );
       srcCanvas = trimmed;
+      faceOffsetX += bounds.left;
+      faceOffsetY += bounds.top;
     }
-  } else {
-    srcCanvas = img.bitmap as unknown as AnyCanvas;
   }
 
   // Face detection/cropping (coordinates mapped into srcCanvas space).
@@ -191,13 +208,21 @@ async function prerenderImage(
   if (needsFaces(config)) {
     const rawFaces = await getRawFaces(img, knownFaces);
     const mapped = rawFaces
-      .map((f) => ({
-        ...f,
-        x1: clamp(f.x1 - trimLeft, 0, srcCanvas.width),
-        y1: clamp(f.y1 - trimTop, 0, srcCanvas.height),
-        x2: clamp(f.x2 - trimLeft, 0, srcCanvas.width),
-        y2: clamp(f.y2 - trimTop, 0, srcCanvas.height),
-      }))
+      .map((f) => {
+        const rotatedFace = transformFaceForRotation(
+          f,
+          rotation,
+          img.width,
+          img.height,
+        );
+        return {
+          ...rotatedFace,
+          x1: clamp(rotatedFace.x1 - faceOffsetX, 0, srcCanvas.width),
+          y1: clamp(rotatedFace.y1 - faceOffsetY, 0, srcCanvas.height),
+          x2: clamp(rotatedFace.x2 - faceOffsetX, 0, srcCanvas.width),
+          y2: clamp(rotatedFace.y2 - faceOffsetY, 0, srcCanvas.height),
+        };
+      })
       .filter((f) => f.x2 > f.x1 && f.y2 > f.y1);
 
     faces = mergeFaceDetections(mapped).map((f) => ({
@@ -269,7 +294,7 @@ async function compositeOntoCanvas(
   config: CollageConfig,
   knownFaces?: Record<string, FaceDetection[]>,
   onProgress?: (pct: number) => void,
-): Promise<AnyCanvas> {
+): Promise<{ canvas: AnyCanvas; blocks: ImageBlock[] }> {
   const ctx = get2dContext(canvas);
 
   // Background
@@ -285,12 +310,8 @@ async function compositeOntoCanvas(
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
 
-  // Layout
-  const imageDims = images.map((img) => ({
-    width: img.width,
-    height: img.height,
-    aspect: img.width / img.height,
-  }));
+  // Layout (use rotation-aware display dimensions)
+  const imageDims = images.map((img) => getDisplayDimensions(img));
 
   const blocks = packLayout(
     canvas.width,
@@ -346,7 +367,7 @@ async function compositeOntoCanvas(
     spacingPx * 2,
   );
 
-  return canvas;
+  return { canvas, blocks };
 }
 
 /**
@@ -364,18 +385,30 @@ export async function generateCollage(
     Math.max(1, Math.min(20000, dims.w)),
     Math.max(1, Math.min(20000, dims.h)),
   );
-  return compositeOntoCanvas(canvas, images, config, knownFaces, onProgress);
+  const result = await compositeOntoCanvas(
+    canvas,
+    images,
+    config,
+    knownFaces,
+    onProgress,
+  );
+  return result.canvas;
+}
+
+export interface PreviewResult {
+  canvas: HTMLCanvasElement;
+  blocks: ImageBlock[];
 }
 
 /**
  * Generate a low-res preview collage (max 500px on longest edge).
- * Always returns HTMLCanvasElement (runs on main thread).
+ * Always returns HTMLCanvasElement plus layout blocks for interactive overlays.
  */
 export async function generatePreview(
   images: LoadedImage[],
   config: CollageConfig,
   onProgress?: (pct: number) => void,
-): Promise<HTMLCanvasElement> {
+): Promise<PreviewResult> {
   const dims = effectiveDimensions(config);
   const { w, h } = previewDimensions(dims.w, dims.h);
 
@@ -383,8 +416,14 @@ export async function generatePreview(
   canvas.width = Math.max(1, Math.min(20000, w));
   canvas.height = Math.max(1, Math.min(20000, h));
 
-  await compositeOntoCanvas(canvas, images, config, undefined, onProgress);
-  return canvas;
+  const { blocks } = await compositeOntoCanvas(
+    canvas,
+    images,
+    config,
+    undefined,
+    onProgress,
+  );
+  return { canvas, blocks };
 }
 
 /** Clear cached face detections (e.g. when all images are removed). */
