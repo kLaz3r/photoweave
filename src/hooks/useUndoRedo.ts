@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 interface Snapshot<T> {
   data: T;
@@ -22,13 +22,26 @@ export function useUndoRedo<T>({
 
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
+  // Bumped on every snapshot change so consumers can prune resources (e.g.
+  // ImageBitmaps) that are no longer referenced by current state or history.
+  const [historyVersion, setHistoryVersion] = useState(0);
 
   const updateCanFlags = useCallback(() => {
     setCanUndo(pastRef.current.length > 0);
     setCanRedo(futureRef.current.length > 0);
+    setHistoryVersion((v) => v + 1);
   }, []);
 
-  const flushPending = useCallback(() => {
+  useEffect(() => {
+    return () => {
+      if (pendingTimerRef.current) {
+        clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const commitPending = useCallback(() => {
     if (pendingTimerRef.current) {
       clearTimeout(pendingTimerRef.current);
       pendingTimerRef.current = null;
@@ -44,6 +57,10 @@ export function useUndoRedo<T>({
     }
   }, [maxHistory, updateCanFlags]);
 
+  const flushPending = useCallback(() => {
+    commitPending();
+  }, [commitPending]);
+
   const pushConfigChange = useCallback(
     (data: T) => {
       pendingRef.current = data;
@@ -51,19 +68,11 @@ export function useUndoRedo<T>({
         clearTimeout(pendingTimerRef.current);
       }
       pendingTimerRef.current = setTimeout(() => {
-        if (pendingRef.current) {
-          pastRef.current.push({ data: pendingRef.current });
-          if (pastRef.current.length > maxHistory) {
-            pastRef.current.shift();
-          }
-          futureRef.current = [];
-          pendingRef.current = null;
-          pendingTimerRef.current = null;
-          updateCanFlags();
-        }
+        pendingTimerRef.current = null;
+        commitPending();
       }, debounceMs);
     },
-    [debounceMs, maxHistory, updateCanFlags],
+    [commitPending, debounceMs],
   );
 
   const pushAction = useCallback(
@@ -109,16 +118,27 @@ export function useUndoRedo<T>({
     flushPending();
     pastRef.current = [];
     futureRef.current = [];
+    pendingRef.current = null;
     updateCanFlags();
   }, [flushPending, updateCanFlags]);
+
+  const getSnapshots = useCallback((): T[] => {
+    const snapshots: T[] = [];
+    for (const item of pastRef.current) snapshots.push(item.data);
+    for (const item of futureRef.current) snapshots.push(item.data);
+    if (pendingRef.current) snapshots.push(pendingRef.current);
+    return snapshots;
+  }, []);
 
   return {
     canUndo,
     canRedo,
+    historyVersion,
     pushConfigChange,
     pushAction,
     undo,
     redo,
     clear,
+    getSnapshots,
   };
 }

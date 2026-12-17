@@ -12,16 +12,16 @@ export const PRIVACY_FAQS: FaqItem[] = [
   {
     question: "What happens when I close or refresh the browser?",
     answer:
-      "Your selected photos and edits live only in temporary browser memory while the tab is open. Refreshing, closing the tab or leaving the page discards them — there is no cloud project or photo history to delete.",
+      "Your photos and edits stay in temporary browser memory while the tab is open. If you click “Save project” they are stored locally in this browser (IndexedDB) so you can reopen them later, and “Export project file” downloads a portable file you can import again. Otherwise refreshing or closing the tab discards everything — there is no cloud project or photo history to delete.",
   },
   {
     question: "Is anything stored locally?",
     answer:
-      "PhotoWeave does not save your photos, collages or editing history in browser storage. The only local data is your light/dark theme preference. There are no tracking scripts or advertising cookies.",
+      "Only when you choose to. Your light/dark theme, template favorites and saved style presets live in localStorage, and “Save project” stores the current photos and edits in this browser's IndexedDB on your device. Nothing is uploaded, and there are no tracking scripts or advertising cookies.",
   },
   {
     question: "Does face-aware cropping send my photos anywhere?",
     answer:
-      "No. The MediaPipe face detector runtime and model are downloaded from a CDN the first time you enable face-aware cropping, then detection runs locally on your device. That feature needs an internet connection and WebGL; the rest of the editor works without it.",
+      "No. The MediaPipe face detector runtime and model are served from PhotoWeave's own site files (self-hosted, no third-party CDN requests) and detection runs entirely on your device. That feature needs WebGL; the rest of the editor works without it.",
   },
 ];

@@ -15,10 +15,13 @@ import {
   type TemplateDefinition,
 } from "~/lib/collage/templates";
 import { effectiveDimensions } from "~/lib/collage/dimensions";
+import { useTemplatePrefs } from "~/hooks/useTemplatePrefs";
 import { GridOptimization } from "./GridOptimization";
 import { StepIntro } from "./StepIntro";
 import { TemplateThumbnail } from "./TemplateThumbnail";
 import { primaryButtonClass, secondaryButtonClass } from "./step-styles";
+
+type LibraryCategory = "all" | "favorites" | "recent" | TemplateCategory;
 
 interface LayoutStepProps {
   config: CollageConfig;
@@ -37,6 +40,8 @@ function TemplateCard({
   imageCount,
   aspect,
   active,
+  favorite,
+  onToggleFavorite,
   onClick,
   compact = false,
 }: {
@@ -44,59 +49,85 @@ function TemplateCard({
   imageCount: number;
   aspect: number;
   active: boolean;
+  favorite: boolean;
+  onToggleFavorite: () => void;
   onClick: () => void;
   compact?: boolean;
 }) {
   return (
-    <button
-      type="button"
-      aria-pressed={active}
-      aria-label={`${template.name} — ${template.description} Recommended: ${template.recommendedPhotos} photos.`}
-      onClick={onClick}
-      className={[
-        "flex flex-col gap-2 rounded-2xl border p-2.5 text-left transition-all",
-        active
-          ? "border-[color:var(--theme-accent)] bg-[color:var(--theme-accent)]/10 shadow-sm"
-          : "border-[color:color-mix(in_oklch,var(--theme-text)_15%,transparent)] hover:-translate-y-0.5 hover:border-[color:color-mix(in_oklch,var(--theme-accent)_50%,transparent)] hover:bg-white/5",
-      ].join(" ")}
-    >
-      <div
+    <div className="relative flex">
+      <button
+        type="button"
+        aria-pressed={active}
+        aria-label={`${template.name} — ${template.description} Recommended: ${template.recommendedPhotos} photos.`}
+        onClick={onClick}
         className={[
-          "relative flex w-full items-center justify-center overflow-hidden rounded-xl border border-current/10 bg-[color:color-mix(in_oklch,var(--theme-background)_80%,transparent)] p-1.5",
-          compact ? "h-20" : "h-24",
+          "flex w-full flex-col gap-2 rounded-2xl border p-2.5 text-left transition-all",
+          active
+            ? "border-[color:var(--theme-accent)] bg-[color:var(--theme-accent)]/10 shadow-sm"
+            : "border-[color:color-mix(in_oklch,var(--theme-text)_15%,transparent)] hover:-translate-y-0.5 hover:border-[color:color-mix(in_oklch,var(--theme-accent)_50%,transparent)] hover:bg-white/5",
         ].join(" ")}
       >
-        <span className="flex h-full max-w-full items-center justify-center">
-          <TemplateThumbnail
-            template={template}
-            imageCount={imageCount}
-            aspect={aspect}
-          />
-        </span>
-        <span
+        <div
           className={[
-            "absolute top-1.5 right-1.5 flex h-4 w-4 items-center justify-center rounded-full border text-[9px]",
-            active
-              ? "border-[color:var(--theme-accent)] bg-[color:var(--theme-accent)] text-white"
-              : "border-current/20 bg-[color:var(--theme-background)]/70 opacity-40",
+            "relative flex w-full items-center justify-center overflow-hidden rounded-xl border border-current/10 bg-[color:color-mix(in_oklch,var(--theme-background)_80%,transparent)] p-1.5",
+            compact ? "h-20" : "h-24",
           ].join(" ")}
-          aria-hidden
         >
-          {active ? "✓" : ""}
+          <span className="flex h-full max-w-full items-center justify-center">
+            <TemplateThumbnail
+              template={template}
+              imageCount={imageCount}
+              aspect={aspect}
+            />
+          </span>
+          <span
+            className={[
+              "absolute top-1.5 right-1.5 flex h-4 w-4 items-center justify-center rounded-full border text-[9px]",
+              active
+                ? "border-[color:var(--theme-accent)] bg-[color:var(--theme-accent)] text-white"
+                : "border-current/20 bg-[color:var(--theme-background)]/70 opacity-40",
+            ].join(" ")}
+            aria-hidden
+          >
+            {active ? "✓" : ""}
+          </span>
+        </div>
+        <span className="font-display text-sm leading-tight sm:text-base">
+          {template.name}
         </span>
-      </div>
-      <span className="font-display text-sm leading-tight sm:text-base">
-        {template.name}
-      </span>
-      {!compact && (
-        <span className="text-[11px] leading-relaxed opacity-60">
-          {template.description}
+        {!compact && (
+          <span className="text-[11px] leading-relaxed opacity-60">
+            {template.description}
+          </span>
+        )}
+        <span className="mt-auto text-[10px] font-medium tracking-wide uppercase opacity-45">
+          {template.recommendedPhotos} photos recommended
         </span>
-      )}
-      <span className="mt-auto text-[10px] font-medium tracking-wide uppercase opacity-45">
-        {template.recommendedPhotos} photos recommended
-      </span>
-    </button>
+      </button>
+      <button
+        type="button"
+        aria-pressed={favorite}
+        aria-label={
+          favorite
+            ? "Remove this template from favorites"
+            : "Add this template to favorites"
+        }
+        title={`${favorite ? "Unfavorite" : "Favorite"} ${template.name}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleFavorite();
+        }}
+        className={[
+          "absolute top-3 left-3 z-10 flex h-6 w-6 items-center justify-center rounded-full border text-xs backdrop-blur-sm transition",
+          favorite
+            ? "border-amber-400/60 bg-amber-400/20 text-amber-500"
+            : "border-current/15 bg-[color:var(--theme-background)]/70 opacity-60 hover:opacity-100",
+        ].join(" ")}
+      >
+        {favorite ? "★" : "☆"}
+      </button>
+    </div>
   );
 }
 
@@ -111,8 +142,10 @@ export function LayoutStep({
   onBack,
   onNext,
 }: LayoutStepProps) {
-  const [category, setCategory] = useState<"all" | TemplateCategory>("all");
+  const [category, setCategory] = useState<LibraryCategory>("all");
   const [search, setSearch] = useState("");
+  const { prefs, loaded, toggleFavorite, recordRecent } = useTemplatePrefs();
+  const favoriteIds = new Set(prefs.favorites);
 
   const activeTemplate = getTemplate(config.templateId);
   const dims = effectiveDimensions(config);
@@ -123,10 +156,23 @@ export function LayoutStep({
     ? activeTemplate.aspect
     : canvasAspect;
 
-  const filtered = useMemo(
-    () => filterTemplates(category, search),
-    [category, search],
-  );
+  const filtered = useMemo(() => {
+    if (category !== "favorites" && category !== "recent") {
+      return filterTemplates(category, search);
+    }
+    const ids = category === "favorites" ? prefs.favorites : prefs.recents;
+    const order = new Map(ids.map((id, index) => [id, index]));
+    const query = search.trim().toLowerCase();
+    return TEMPLATES.filter((template) => {
+      if (!order.has(template.id)) return false;
+      if (!query) return true;
+      return (
+        template.name.toLowerCase().includes(query) ||
+        template.description.toLowerCase().includes(query) ||
+        template.category.toLowerCase().includes(query)
+      );
+    }).sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+  }, [category, search, prefs.favorites, prefs.recents]);
   const suggestions = useMemo(
     () =>
       imageCount >= 2
@@ -141,6 +187,7 @@ export function LayoutStep({
       imageCount > activeTemplate.maxPhotos);
 
   const applyTemplate = (template: TemplateDefinition) => {
+    recordRecent(template.id);
     updateConfig(applyTemplatePatch(template));
   };
 
@@ -262,6 +309,8 @@ export function LayoutStep({
                     template.fixedAspect ? template.aspect : canvasAspect
                   }
                   active={config.templateId === template.id}
+                  favorite={favoriteIds.has(template.id)}
+                  onToggleFavorite={() => toggleFavorite(template.id)}
                   onClick={() => applyTemplate(template)}
                   compact
                 />
@@ -318,12 +367,48 @@ export function LayoutStep({
                 </button>
               );
             })}
+            {loaded && prefs.favorites.length > 0 && (
+              <button
+                type="button"
+                aria-pressed={category === "favorites"}
+                onClick={() => setCategory("favorites")}
+                className={[
+                  "rounded-full border px-3 py-1.5 text-xs transition",
+                  category === "favorites"
+                    ? "border-[color:var(--theme-accent)] bg-[color:var(--theme-accent)]/10 text-[color:var(--theme-accent)]"
+                    : "border-current/15 hover:bg-white/5",
+                ].join(" ")}
+              >
+                ★ Favorites ({prefs.favorites.length})
+              </button>
+            )}
+            {loaded && prefs.recents.length > 0 && (
+              <button
+                type="button"
+                aria-pressed={category === "recent"}
+                onClick={() => setCategory("recent")}
+                className={[
+                  "rounded-full border px-3 py-1.5 text-xs transition",
+                  category === "recent"
+                    ? "border-[color:var(--theme-accent)] bg-[color:var(--theme-accent)]/10 text-[color:var(--theme-accent)]"
+                    : "border-current/15 hover:bg-white/5",
+                ].join(" ")}
+              >
+                Recent
+              </button>
+            )}
           </div>
         </div>
 
         {filtered.length === 0 ? (
           <p className="rounded-xl border border-current/10 p-4 text-center text-sm opacity-60">
-            No templates match &ldquo;{search}&rdquo;.
+            {search
+              ? `No templates match “${search}”.`
+              : category === "favorites"
+                ? "No favorite templates yet — tap the star on any template."
+                : category === "recent"
+                  ? "Recently used templates will appear here."
+                  : "No templates in this category."}
           </p>
         ) : (
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
@@ -338,6 +423,8 @@ export function LayoutStep({
                   template.fixedAspect ? template.aspect : canvasAspect
                 }
                 active={config.templateId === template.id}
+                favorite={favoriteIds.has(template.id)}
+                onToggleFavorite={() => toggleFavorite(template.id)}
                 onClick={() => applyTemplate(template)}
               />
             ))}

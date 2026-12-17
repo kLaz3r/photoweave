@@ -39,10 +39,11 @@ interface VisionModule {
   };
 }
 
-const MEDIAPIPE_VERSION = "0.10.35";
-const MEDIAPIPE_WASM_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}/wasm`;
-const FACE_MODEL_URL =
-  "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
+// Runtime, WASM loaders and model are self-hosted under /public/mediapipe so
+// face detection works without third-party requests (and offline once loaded).
+const MEDIAPIPE_BASE_URL = "/mediapipe";
+const MEDIAPIPE_WASM_URL = `${MEDIAPIPE_BASE_URL}/wasm`;
+const FACE_MODEL_URL = `${MEDIAPIPE_BASE_URL}/blaze_face_short_range.tflite`;
 
 // MediaPipe's WASM runtime routes benign info/warning logs through
 // console.error. Next.js's dev overlay treats every console.error as an error,
@@ -101,10 +102,10 @@ async function withSuppressedMediaPipeLogs<T>(
 
 async function createDetector(): Promise<DetectorLike> {
   return withSuppressedMediaPipeLogs(async () => {
-    // Load the prebuilt browser bundle from the pinned CDN. Bundling
-    // @mediapipe/tasks-vision directly fails under Turbopack because its bundle
-    // contains dynamic imports that the bundler cannot statically resolve.
-    const moduleUrl = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}/vision_bundle.mjs`;
+    // Load the prebuilt browser bundle from our own /public directory.
+    // Bundling @mediapipe/tasks-vision directly fails under Turbopack because
+    // its bundle contains dynamic imports the bundler cannot statically resolve.
+    const moduleUrl = `${MEDIAPIPE_BASE_URL}/vision_bundle.mjs`;
     const mpVision = (await import(
       /* webpackIgnore: true */ /* turbopackIgnore: true */ moduleUrl
     )) as VisionModule;

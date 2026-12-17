@@ -15,6 +15,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import type { ImageBlock, LoadedImage } from "~/lib/collage/config";
 import { getImageRotation } from "~/lib/collage/image-transforms";
+import { getSwapDirection } from "~/lib/keyboard";
 
 interface CollageCanvasProps {
   canvas: HTMLCanvasElement | null;
@@ -36,16 +37,20 @@ function PreviewBlock({
   canvasHeight,
   photo,
   selected,
+  imageCount,
   onSelect,
   onRemove,
+  onSwap,
 }: {
   block: ImageBlock;
   canvasWidth: number;
   canvasHeight: number;
   photo: LoadedImage;
   selected: boolean;
+  imageCount: number;
   onSelect: (id: string) => void;
   onRemove?: (id: string) => void;
+  onSwap?: (from: number, to: number) => void;
 }) {
   const {
     attributes,
@@ -90,7 +95,7 @@ function PreviewBlock({
       tabIndex={0}
       aria-label={`Photo ${block.imageIndex + 1}: ${photo.file.name}`}
       aria-pressed={selected}
-      title="Drag to swap position · Click to select"
+      title="Drag to swap · Click/Enter to select · Arrow keys swap position"
       onClick={(e) => {
         e.stopPropagation();
         onSelect(photo.id);
@@ -99,7 +104,14 @@ function PreviewBlock({
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onSelect(photo.id);
+          return;
         }
+        const direction = getSwapDirection(e.key);
+        if (direction === null || !onSwap) return;
+        const target = block.imageIndex + direction;
+        if (target < 0 || target >= imageCount) return;
+        e.preventDefault();
+        onSwap(block.imageIndex, target);
       }}
       className={[
         "group absolute touch-none rounded-sm outline-none transition-[box-shadow,background-color]",
@@ -167,6 +179,7 @@ export const CollageCanvas = memo(function CollageCanvas({
   const [zoom, setZoom] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [stageSize, setStageSize] = useState({ width: 640, height: 480 });
+  const [announcement, setAnnouncement] = useState("");
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -198,7 +211,7 @@ export const CollageCanvas = memo(function CollageCanvas({
     prevCanvasRef.current = canvas;
 
     let cancelled = false;
-    canvas.toBlob((blob) => {
+    const applyBlob = (blob: Blob | null) => {
       if (cancelled || !blob) return;
       const nextUrl = URL.createObjectURL(blob);
       const previousUrl = objectUrlRef.current;
@@ -208,7 +221,17 @@ export const CollageCanvas = memo(function CollageCanvas({
         // Let the new image commit before releasing the old URL.
         setTimeout(() => URL.revokeObjectURL(previousUrl), 1000);
       }
-    }, "image/png");
+    };
+    // WebP is far cheaper to encode than PNG for large previews while still
+    // supporting transparency. Fall back to PNG if WebP encoding returns null.
+    canvas.toBlob((blob) => {
+      if (cancelled) return;
+      if (blob) {
+        applyBlob(blob);
+      } else {
+        canvas.toBlob((fallback) => applyBlob(fallback), "image/png");
+      }
+    }, "image/webp", 0.92);
 
     return () => {
       cancelled = true;
@@ -255,13 +278,38 @@ export const CollageCanvas = memo(function CollageCanvas({
     }
   }, []);
 
+  const swapPhotos = useCallback(
+    (from: number, to: number) => {
+      if (!onSwapImages || from === to) return;
+      if (
+        from < 0 ||
+        to < 0 ||
+        from >= images.length ||
+        to >= images.length
+      ) {
+        return;
+      }
+      const a = images[from];
+      const b = images[to];
+      onSwapImages(from, to);
+      if (a && b) {
+        setAnnouncement(
+          `Swapped photo ${from + 1} (${a.file.name}) with photo ${
+            to + 1
+          } (${b.file.name}).`,
+        );
+      }
+    },
+    [images, onSwapImages],
+  );
+
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
       const { active, over } = event;
       if (!over || active.id === over.id) return;
-      onSwapImages?.(Number(active.id), Number(over.id));
+      swapPhotos(Number(active.id), Number(over.id));
     },
-    [onSwapImages],
+    [swapPhotos],
   );
 
   const hasCanvas = Boolean(canvas && dataUrl);
@@ -286,10 +334,14 @@ export const CollageCanvas = memo(function CollageCanvas({
 
   return (
     <div className={containerClass}>
+      <div className="sr-only" aria-live="polite" role="status">
+        {announcement}
+      </div>
       {/* Preview toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs opacity-55">
-          Drag photos to swap · Click a photo to select
+          Drag photos to swap · Click a photo to select · Arrow keys swap the
+          selected photo
         </p>
         <div className="flex items-center gap-1">
           <button
@@ -351,6 +403,7 @@ export const CollageCanvas = memo(function CollageCanvas({
       {/* Workspace */}
       <div
         ref={stageRef}
+        aria-busy={isPreviewLoading}
         className={[
           "preview-checkerboard relative overflow-auto rounded-2xl border border-[color:color-mix(in_oklch,var(--theme-text)_20%,transparent)]",
           isFullscreen
@@ -385,14 +438,16 @@ export const CollageCanvas = memo(function CollageCanvas({
                       if (!photo) return null;
                       return (
                         <PreviewBlock
-                          key={`${block.imageIndex}-${photo.id}`}
+                          key={photo.id}
                           block={block}
                           canvasWidth={canvasWidth}
                           canvasHeight={canvasHeight}
                           photo={photo}
                           selected={selectedImageId === photo.id}
+                          imageCount={images.length}
                           onSelect={(id) => onSelectImage?.(id)}
                           onRemove={onRemoveImage}
+                          onSwap={swapPhotos}
                         />
                       );
                     })}

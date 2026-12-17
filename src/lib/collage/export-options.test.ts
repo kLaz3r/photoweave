@@ -4,8 +4,10 @@ import { effectiveDimensions } from "./dimensions";
 import {
   EXPORT_PRESETS,
   estimateExportFileSize,
+  extensionForFormat,
   formatFileSize,
   matchExportPreset,
+  sanitizeExportFilename,
 } from "./export-options";
 
 describe("export presets", () => {
@@ -66,9 +68,33 @@ describe("export size estimation", () => {
     expect(png).toBeGreaterThan(0);
   });
 
+  it("estimates WebP as smaller than JPEG at the same quality", () => {
+    const base = {
+      ...DEFAULT_COLLAGE_CONFIG,
+      dimensionMode: "px" as const,
+      widthPx: 1920,
+      heightPx: 1080,
+      exportQuality: 90,
+    };
+    const jpeg = estimateExportFileSize({ ...base, outputFormat: "jpeg" });
+    const webp = estimateExportFileSize({ ...base, outputFormat: "webp" });
+    expect(webp).toBeGreaterThan(0);
+    expect(webp).toBeLessThan(jpeg);
+  });
+
   it("formats byte sizes", () => {
     expect(formatFileSize(512 * 1024)).toBe("512 KB");
     expect(formatFileSize(2.5 * 1024 * 1024)).toBe("2.50 MB");
     expect(formatFileSize(12 * 1024 * 1024)).toBe("12.0 MB");
+  });
+
+  it("sanitizes export filenames and picks extensions", () => {
+    expect(sanitizeExportFilename("  summer trip.jpg ")).toBe("summer trip");
+    expect(sanitizeExportFilename('a/b:c*?"<>|')).toBe("a-b-c-");
+    expect(sanitizeExportFilename("   ")).toBe("photoweave-collage");
+    expect(sanitizeExportFilename("...")).toBe("photoweave-collage");
+    expect(extensionForFormat("jpeg")).toBe(".jpg");
+    expect(extensionForFormat("png")).toBe(".png");
+    expect(extensionForFormat("webp")).toBe(".webp");
   });
 });

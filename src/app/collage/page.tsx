@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import toast from "react-hot-toast";
 import type { CollageConfig } from "~/lib/collage/config";
 import { getTemplate } from "~/lib/collage/templates";
+import { shouldIgnoreHistoryShortcut } from "~/lib/keyboard";
 import { useCollage } from "~/hooks/useCollage";
 import { useFaceDetector } from "~/hooks/useFaceDetector";
 import { CollageCanvas } from "~/components/collage/CollageCanvas";
@@ -19,10 +21,30 @@ import { ExportStep } from "~/components/collage/ExportStep";
 const TOOLBAR_BUTTON_CLASS =
   "rounded-full border border-current/20 px-3 py-1.5 text-xs transition hover:bg-white/5 disabled:opacity-30";
 
+const STEP_TITLES: Record<EditorStep, string> = {
+  1: "Upload photos",
+  2: "Choose a layout",
+  3: "Customize",
+  4: "Export",
+};
+
+const SAMPLE_PHOTO_FILES = [
+  "photo-1.webp",
+  "photo-2.webp",
+  "photo-3.webp",
+  "photo-4.webp",
+  "photo-5.webp",
+  "photo-6.webp",
+];
+
 export default function CollagePage() {
   const [step, setStep] = useState<EditorStep>(1);
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
   const [cropImageId, setCropImageId] = useState<string | null>(null);
+  const [samplesLoading, setSamplesLoading] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
+  const stepPanelRef = useRef<HTMLDivElement>(null);
+  const previousStepRef = useRef<EditorStep>(1);
 
   const {
     images,
@@ -44,7 +66,11 @@ export default function CollagePage() {
     shuffleImages,
     sortImagesChronologically,
     exportCollage,
-    refreshPreview,
+    cancelExport,
+    saveProject,
+    openSavedProject,
+    exportProjectFile,
+    importProjectFile,
     undo,
     redo,
     canUndo,
@@ -96,10 +122,91 @@ export default function CollagePage() {
   }, [config.shuffleSeed, updateConfig]);
 
   const addPhotosInputRef = useRef<HTMLInputElement>(null);
+  const projectInputRef = useRef<HTMLInputElement>(null);
 
   const handleAddPhotos = useCallback(() => {
     addPhotosInputRef.current?.click();
   }, []);
+
+  const handleUndo = useCallback(() => {
+    undo();
+    setAnnouncement("Undid the last change.");
+  }, [undo]);
+
+  const handleRedo = useCallback(() => {
+    redo();
+    setAnnouncement("Redid the last change.");
+  }, [redo]);
+
+  const handleUseSamples = useCallback(async () => {
+    if (samplesLoading) return;
+    setSamplesLoading(true);
+    try {
+      const files = await Promise.all(
+        SAMPLE_PHOTO_FILES.map(async (name) => {
+          const response = await fetch(`/samples/${name}`);
+          if (!response.ok) {
+            throw new Error(`Could not load sample photo ${name}.`);
+          }
+          const blob = await response.blob();
+          return new File([blob], name, {
+            type: blob.type || "image/webp",
+            lastModified: Date.now(),
+          });
+        }),
+      );
+      await addImages(files);
+      setAnnouncement("Sample photos added.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Could not load sample photos.",
+      );
+    } finally {
+      setSamplesLoading(false);
+    }
+  }, [addImages, samplesLoading]);
+
+  const handleOpenSaved = useCallback(async () => {
+    if (
+      images.length > 0 &&
+      !window.confirm(
+        `Replace your current ${images.length} ${
+          images.length === 1 ? "photo" : "photos"
+        } with the saved project? You can undo this change afterwards.`,
+      )
+    ) {
+      return;
+    }
+    await openSavedProject();
+  }, [images.length, openSavedProject]);
+
+  const handleProjectFileChange = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      if (
+        images.length > 0 &&
+        !window.confirm(
+          `Replace your current ${images.length} ${
+            images.length === 1 ? "photo" : "photos"
+          } with this project file? You can undo this change afterwards.`,
+        )
+      ) {
+        return;
+      }
+      await importProjectFile(file);
+    },
+    [images.length, importProjectFile],
+  );
+
+  // Move focus to the active step panel and announce step changes.
+  useEffect(() => {
+    if (previousStepRef.current === step) return;
+    previousStepRef.current = step;
+    stepPanelRef.current?.focus();
+    setAnnouncement(`Step ${step} of 4: ${STEP_TITLES[step]}`);
+  }, [step]);
 
   const handleRemoveN = useCallback(
     (count: number) => {
@@ -181,19 +288,28 @@ export default function CollagePage() {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key === "z" && !e.shiftKey) {
-        e.preventDefault();
-        undo();
-      } else if (mod && (e.key === "y" || (e.key === "z" && e.shiftKey))) {
-        e.preventDefault();
-        redo();
+      const key = e.key.toLowerCase();
+      const isHistoryShortcut = mod && (key === "z" || key === "y");
+      if (isHistoryShortcut) {
+        // Let inputs handle their own text undo/redo and ignore shortcuts while
+        // a modal dialog is open.
+        if (shouldIgnoreHistoryShortcut(e.target, Boolean(cropImageId))) {
+          return;
+        }
+        if (key === "z" && !e.shiftKey) {
+          e.preventDefault();
+          handleUndo();
+        } else {
+          e.preventDefault();
+          handleRedo();
+        }
       } else if (e.key === "Escape" && !cropImageId) {
         setSelectedImageId(null);
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [undo, redo, cropImageId]);
+  }, [handleUndo, handleRedo, cropImageId]);
 
   return (
     <main
@@ -205,6 +321,10 @@ export default function CollagePage() {
           className="absolute inset-0 -z-10 rounded-[20px] bg-[radial-gradient(1200px_600px_at_10%_-10%,rgba(168,149,255,0.28),rgba(255,255,255,0)_60%),radial-gradient(1200px_600px_at_110%_110%,rgba(255,160,140,0.35),rgba(255,255,255,0)_60%)] sm:rounded-[28px]"
           aria-hidden
         />
+
+        <div className="sr-only" role="status" aria-live="polite">
+          {announcement}
+        </div>
 
         {/* Hidden file input for "Add Photos" in GridOptimization */}
         <input
@@ -219,8 +339,15 @@ export default function CollagePage() {
             e.target.value = "";
           }}
         />
+        <input
+          ref={projectInputRef}
+          type="file"
+          accept="application/json,.json,.photoweave"
+          className="hidden"
+          onChange={(e) => void handleProjectFileChange(e)}
+        />
 
-        <header className="mb-6 flex flex-col gap-1">
+        <header className="mb-4 flex flex-col gap-1">
           <h1 className="font-display text-3xl sm:text-4xl">
             Collage <span className="text-gradient">Maker</span>
           </h1>
@@ -229,6 +356,40 @@ export default function CollagePage() {
             browser.
           </p>
         </header>
+
+        <div className="mb-5 flex flex-wrap items-center gap-2">
+          <span className="mr-auto text-xs opacity-50">
+            Project — saved locally on this device, never uploaded
+          </span>
+          <button
+            type="button"
+            onClick={() => void saveProject()}
+            className={TOOLBAR_BUTTON_CLASS}
+          >
+            Save project
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleOpenSaved()}
+            className={TOOLBAR_BUTTON_CLASS}
+          >
+            Open saved
+          </button>
+          <button
+            type="button"
+            onClick={() => void exportProjectFile()}
+            className={TOOLBAR_BUTTON_CLASS}
+          >
+            Export project file
+          </button>
+          <button
+            type="button"
+            onClick={() => projectInputRef.current?.click()}
+            className={TOOLBAR_BUTTON_CLASS}
+          >
+            Import project file
+          </button>
+        </div>
 
         <EditorStepper
           currentStep={step}
@@ -342,7 +503,8 @@ export default function CollagePage() {
             ) : (
               <p className="text-xs opacity-50">
                 Tip: Click a photo in the preview to rotate, crop or remove it.
-                Drag one photo onto another to swap their positions.
+                Drag one photo onto another — or use the arrow keys on a focused
+                photo — to swap their positions.
               </p>
             )}
 
@@ -372,9 +534,10 @@ export default function CollagePage() {
                 type="button"
                 disabled={!canUndo}
                 aria-label="Undo"
-                title="Undo (Ctrl+Z)"
+                aria-keyshortcuts="Control+Z Meta+Z"
+                title="Undo (Ctrl/Cmd+Z)"
                 className="flex flex-1 items-center justify-center gap-1 rounded-full border border-current/20 px-3 py-1.5 text-xs transition enabled:hover:bg-white/5 disabled:opacity-30 sm:px-4 sm:py-2 sm:text-sm"
-                onClick={() => undo()}
+                onClick={handleUndo}
               >
                 <svg
                   width="14"
@@ -396,9 +559,10 @@ export default function CollagePage() {
                 type="button"
                 disabled={!canRedo}
                 aria-label="Redo"
-                title="Redo (Ctrl+Y)"
+                aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"
+                title="Redo (Ctrl/Cmd+Shift+Z or Ctrl+Y)"
                 className="flex flex-1 items-center justify-center gap-1 rounded-full border border-current/20 px-3 py-1.5 text-xs transition enabled:hover:bg-white/5 disabled:opacity-30 sm:px-4 sm:py-2 sm:text-sm"
-                onClick={() => redo()}
+                onClick={handleRedo}
               >
                 Redo
                 <svg
@@ -416,15 +580,6 @@ export default function CollagePage() {
                   <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
                 </svg>
               </button>
-              {previewCanvas && (
-                <button
-                  type="button"
-                  className="rounded-full border border-current/20 px-4 py-1.5 text-xs transition hover:bg-white/5 sm:py-2 sm:text-sm"
-                  onClick={refreshPreview}
-                >
-                  Refresh Preview
-                </button>
-              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs opacity-50">
@@ -438,7 +593,13 @@ export default function CollagePage() {
           </div>
 
           {/* Active step content */}
-          <div className="min-w-0">
+          <div
+            ref={stepPanelRef}
+            tabIndex={-1}
+            role="region"
+            aria-label={`Step ${step} of 4: ${STEP_TITLES[step]}`}
+            className="min-w-0 outline-none"
+          >
             {step === 1 && (
               <UploadStep
                 images={thumbnails}
@@ -450,6 +611,8 @@ export default function CollagePage() {
                 onShuffle={shuffleImages}
                 onSortChronologically={sortImagesChronologically}
                 onReorder={handleReorder}
+                onUseSamples={() => void handleUseSamples()}
+                samplesLoading={samplesLoading}
                 onNext={() => setStep(2)}
               />
             )}
@@ -494,6 +657,7 @@ export default function CollagePage() {
                 progress={progress}
                 lastExport={lastExport}
                 onExport={() => void exportCollage()}
+                onCancelExport={cancelExport}
                 onBack={() => setStep(3)}
               />
             )}

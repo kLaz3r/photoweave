@@ -1,11 +1,12 @@
 "use client";
 
 import { memo } from "react";
+import type { OutputFormat } from "~/lib/collage/config";
 
 interface ExportButtonProps {
   imageCount: number;
   isGenerating: boolean;
-  outputFormat: "jpeg" | "png";
+  outputFormat: OutputFormat;
   progress?: number;
   onExport: () => void;
 }

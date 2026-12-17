@@ -87,7 +87,7 @@ function SortableThumbnail({
       </button>
       <Image
         src={previewUrl}
-        alt="preview"
+        alt={`Photo ${index + 1} thumbnail`}
         fill
         sizes="80px"
         className="object-cover"
@@ -241,7 +241,7 @@ export const ImageUploader = memo(function ImageUploader({
           </span>
           {!isDragActive && (
             <span className="text-xs opacity-55">
-              JPG, PNG, WebP, HEIC and other supported formats
+              JPG, PNG, WebP, GIF and BMP · HEIC/HEIF depends on browser support
             </span>
           )}
         </div>

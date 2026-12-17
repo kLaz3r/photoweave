@@ -1,6 +1,6 @@
 "use client";
 
-import { cubicBezier, motion } from "motion/react";
+import { cubicBezier, motion, useReducedMotion } from "motion/react";
 import type { HTMLMotionProps } from "motion/react";
 
 const easeOutExpo = cubicBezier(0.22, 1, 0.36, 1);
@@ -33,9 +33,18 @@ export function Reveal({
   amount = 0.2,
   ...rest
 }: RevealProps) {
+  const reduceMotion = useReducedMotion();
   const hidden = { opacity: 0, x, y };
   const shown = { opacity: 1, x: 0, y: 0 };
   const transition = { duration: 0.75, delay, ease: easeOutExpo };
+
+  if (reduceMotion) {
+    return (
+      <motion.div initial={false} {...rest}>
+        {children}
+      </motion.div>
+    );
+  }
 
   if (inView) {
     return (

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { BackgroundTexture, CollageConfig } from "~/lib/collage/config";
 import { isValidHexColor } from "~/lib/collage/color-utils";
 import { getTemplate } from "~/lib/collage/templates";
+import { useTemplatePrefs } from "~/hooks/useTemplatePrefs";
 import { TextOverlayEditor } from "./TextOverlayEditor";
 import { StepIntro } from "./StepIntro";
 import {
@@ -47,6 +48,8 @@ export function CustomizeStep({
   onNext,
 }: CustomizeStepProps) {
   const [bgDraft, setBgDraft] = useState(config.backgroundColor);
+  const [styleName, setStyleName] = useState("");
+  const { prefs, addStylePreset, removeStylePreset } = useTemplatePrefs();
 
   useEffect(() => {
     setBgDraft(config.backgroundColor);
@@ -605,6 +608,70 @@ export function CustomizeStep({
             overlays={config.textOverlays}
             onChange={(next) => updateConfig({ textOverlays: next })}
           />
+        </div>
+
+        {/* Saved style presets (stored locally in this browser) */}
+        <div className={panelClass}>
+          <div className="mb-3 flex items-center justify-between">
+            <span className="text-sm opacity-80">My style presets</span>
+            <span className="text-xs opacity-50">
+              {prefs.stylePresets.length}
+            </span>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              type="text"
+              aria-label="Style preset name"
+              value={styleName}
+              maxLength={60}
+              placeholder="Preset name (e.g. Warm scrapbook)"
+              onChange={(e) => setStyleName(e.target.value)}
+              className={`${inputClass} flex-1 text-sm`}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                addStylePreset(styleName, config);
+                setStyleName("");
+              }}
+              className={`${secondaryButtonClass} text-sm`}
+            >
+              Save current style
+            </button>
+          </div>
+          <p className="mt-1 text-xs opacity-50">
+            Saves spacing, colors, borders, overlays and other styling on this
+            device — not photo sizes or export settings.
+          </p>
+          {prefs.stylePresets.length > 0 && (
+            <ul className="mt-3 space-y-1.5">
+              {prefs.stylePresets.map((preset) => (
+                <li
+                  key={preset.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-current/10 px-3 py-2 text-sm"
+                >
+                  <span className="truncate">{preset.name}</span>
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => updateConfig(preset.patch)}
+                      className="rounded-full border border-current/20 px-2.5 py-1 text-xs transition hover:bg-white/5"
+                    >
+                      Apply
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove style preset ${preset.name}`}
+                      onClick={() => removeStylePreset(preset.id)}
+                      className="rounded-full border border-red-500/30 px-2.5 py-1 text-xs text-red-400 transition hover:bg-red-500/10"
+                    >
+                      Delete
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </form>
 

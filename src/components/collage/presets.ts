@@ -50,4 +50,9 @@ export const FORMAT_OPTIONS = [
     value: "png",
     description: "Lossless quality with transparency support.",
   },
+  {
+    label: "WebP",
+    value: "webp",
+    description: "Modern format — smaller than JPEG, supports transparency.",
+  },
 ] as const;

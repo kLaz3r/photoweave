@@ -482,3 +482,127 @@ test("landing and about pages render with navigation", async ({ page }) => {
 
   expect(runtimeErrors).toEqual([]);
 });
+
+test("sample photos button loads a ready-made collage set", async ({ page }) => {
+  const runtimeErrors: string[] = [];
+  page.on("pageerror", (error) => runtimeErrors.push(error.message));
+
+  await page.goto("/collage");
+  await page.getByRole("button", { name: "Try sample photos" }).click();
+  await expect(page.getByAltText("Collage preview")).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByText("6 photos").first()).toBeVisible();
+  expect(runtimeErrors).toEqual([]);
+});
+
+test("arrow keys swap a focused photo in the preview", async ({ page }) => {
+  const runtimeErrors: string[] = [];
+  page.on("pageerror", (error) => runtimeErrors.push(error.message));
+
+  await page.goto("/collage");
+  await page.locator('input[type="file"]').last().setInputFiles(sampleImages);
+  await expect(page.getByAltText("Collage preview")).toBeVisible({
+    timeout: 20_000,
+  });
+  await page.waitForTimeout(500);
+
+  const blocks = page.locator('div[role="button"][aria-label^="Photo "]');
+  await expect(blocks).toHaveCount(3);
+  await blocks.nth(0).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(blocks.nth(0)).toHaveAttribute(
+    "aria-label",
+    "Photo 1: web-app-manifest-192x192.png",
+  );
+  await expect(
+    page.locator('[role="status"]').filter({ hasText: /Swapped photo 1/ }),
+  ).toContainText(/Swapped photo 1/);
+
+  await page.keyboard.press("ArrowLeft");
+  await expect(blocks.nth(0)).toHaveAttribute(
+    "aria-label",
+    "Photo 1: hero-photo.webp",
+  );
+  expect(runtimeErrors).toEqual([]);
+});
+
+test("undo shortcut is ignored while typing in an input", async ({ page }) => {
+  const runtimeErrors: string[] = [];
+  page.on("pageerror", (error) => runtimeErrors.push(error.message));
+
+  await page.goto("/collage");
+  await page.locator('input[type="file"]').last().setInputFiles(sampleImages);
+  await expect(page.getByAltText("Collage preview")).toBeVisible({
+    timeout: 20_000,
+  });
+  await page.getByRole("button", { name: "Continue to layout →" }).click();
+  await page
+    .getByRole("region", { name: /Template library/i })
+    .getByRole("button", { name: /^Magazine —/ })
+    .click();
+  await page.getByRole("button", { name: "Continue to customize →" }).click();
+  const headline = page.locator("#template-headline");
+  await expect(headline).toBeVisible();
+  await headline.fill("Summer");
+  await headline.focus();
+  await page.keyboard.press("Control+z");
+  await expect(page.getByText("Undid the last change.")).toHaveCount(0);
+
+  await page.getByRole("heading", { name: "Customize", exact: true }).click();
+  await page.keyboard.press("Control+z");
+  await expect(page.getByText("Undid the last change.")).toHaveCount(1);
+  expect(runtimeErrors).toEqual([]);
+});
+
+test("save project locally, clear, reopen, and round-trip project file", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const runtimeErrors: string[] = [];
+  page.on("pageerror", (error) => runtimeErrors.push(error.message));
+
+  await page.goto("/collage");
+  await page.locator('input[type="file"]').last().setInputFiles(sampleImages);
+  await expect(page.getByAltText("Collage preview")).toBeVisible({
+    timeout: 20_000,
+  });
+
+  await page.getByRole("button", { name: "Save project" }).click();
+  await expect(
+    page.getByText("Project saved locally in this browser."),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: /Clear All/ }).click();
+  await page.getByRole("button", { name: "Yes, Clear All" }).click();
+  await expect(page.getByAltText("Collage preview")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Open saved" }).click();
+  await expect(page.getByAltText("Collage preview")).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.getByText("3 photos").first()).toBeVisible();
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 30_000 }),
+    page
+      .getByRole("button", { name: "Export project file" })
+      .click(),
+  ]);
+  expect(download.suggestedFilename()).toBe(
+    "photoweave-collage-project.json",
+  );
+  const downloadPath = await download.path();
+  expect(downloadPath).not.toBeNull();
+  if (!downloadPath) throw new Error("Project download did not produce a file");
+
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page
+    .locator('input[type="file"][accept*=".json"]')
+    .setInputFiles(downloadPath);
+  await expect(page.getByText(/Imported project \(3 photos\)/)).toBeVisible();
+  await expect(page.getByAltText("Collage preview")).toBeVisible({
+    timeout: 20_000,
+  });
+  expect(runtimeErrors).toEqual([]);
+});

@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import toast from "react-hot-toast";
 import type { CollageConfig, ExportResult } from "~/lib/collage/config";
 import {
   effectiveDimensions,
@@ -9,8 +10,10 @@ import {
 import {
   EXPORT_PRESETS,
   estimateExportFileSize,
+  extensionForFormat,
   formatFileSize,
   matchExportPreset,
+  sanitizeExportFilename,
 } from "~/lib/collage/export-options";
 import { ExportButton } from "./ExportButton";
 import { NumberInput } from "./NumberInput";
@@ -22,6 +25,7 @@ import {
   PRINT_PRESETS,
 } from "./presets";
 import {
+  inputClass,
   panelClass,
   secondaryButtonClass,
   selectClass,
@@ -35,6 +39,7 @@ interface ExportStepProps {
   progress: number;
   lastExport: ExportResult | null;
   onExport: () => void;
+  onCancelExport: () => void;
   onBack: () => void;
 }
 
@@ -46,13 +51,66 @@ export function ExportStep({
   progress,
   lastExport,
   onExport,
+  onCancelExport,
   onBack,
 }: ExportStepProps) {
   const [customMode, setCustomMode] = useState(false);
+  const [canShare, setCanShare] = useState(false);
+  const [canCopy, setCanCopy] = useState(false);
   const { w: canvasW, h: canvasH } = effectiveDimensions(config);
   const exportTooLarge = isExportSizeTooLarge(config);
   const activePreset = customMode ? null : matchExportPreset(config);
   const estimatedBytes = useMemo(() => estimateExportFileSize(config), [config]);
+  const hasLossyQuality =
+    config.outputFormat === "jpeg" || config.outputFormat === "webp";
+
+  useEffect(() => {
+    setCanShare(
+      typeof navigator !== "undefined" &&
+        typeof navigator.share === "function" &&
+        typeof navigator.canShare === "function",
+    );
+    setCanCopy(
+      typeof navigator !== "undefined" &&
+        typeof navigator.clipboard !== "undefined" &&
+        typeof navigator.clipboard.write === "function" &&
+        typeof ClipboardItem !== "undefined",
+    );
+  }, []);
+
+  const handleShare = async () => {
+    if (!lastExport) return;
+    try {
+      const file = new File([lastExport.blob], lastExport.filename, {
+        type: lastExport.blob.type || `image/${lastExport.format}`,
+      });
+      if (!navigator.canShare?.({ files: [file] })) {
+        toast.error("Sharing files is not supported on this device.");
+        return;
+      }
+      await navigator.share({
+        files: [file],
+        title: "PhotoWeave collage",
+      });
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
+      toast.error("Could not open the share sheet.");
+    }
+  };
+
+  const handleCopy = async () => {
+    if (!lastExport) return;
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({ [lastExport.blob.type]: lastExport.blob }),
+      ]);
+      toast.success("Collage copied to clipboard.");
+    } catch {
+      toast.error(
+        "Couldn't copy this image. PNG usually works best for clipboard.",
+      );
+    }
+  };
 
   const selectedPreset =
     config.dimensionMode === "mm"
@@ -360,7 +418,7 @@ export function ExportStep({
         {/* Output format, quality, transparency */}
         <div className={panelClass}>
           <span className="mb-2 block text-sm opacity-85">Output format</span>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             {FORMAT_OPTIONS.map((f) => (
               <button
                 key={f.value}
@@ -389,7 +447,39 @@ export function ExportStep({
             ))}
           </div>
 
-          {config.outputFormat === "jpeg" ? (
+          <div className="mt-3">
+            <label
+              htmlFor="export-filename"
+              className="mb-1 block text-xs opacity-70"
+            >
+              File name
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="export-filename"
+                type="text"
+                value={config.exportFilename}
+                maxLength={80}
+                placeholder="photoweave-collage"
+                onChange={(e) =>
+                  updateConfig({ exportFilename: e.target.value })
+                }
+                onBlur={() =>
+                  updateConfig({
+                    exportFilename: sanitizeExportFilename(
+                      config.exportFilename,
+                    ),
+                  })
+                }
+                className={`${inputClass} flex-1 font-mono text-sm`}
+              />
+              <span className="font-mono text-xs opacity-60">
+                {extensionForFormat(config.outputFormat)}
+              </span>
+            </div>
+          </div>
+
+          {hasLossyQuality ? (
             <div className="mt-3">
               <div className="mb-1 flex items-center justify-between text-xs">
                 <label htmlFor="export-quality-slider" className="opacity-70">
@@ -417,31 +507,32 @@ export function ExportStep({
               </div>
             </div>
           ) : (
-            <div className="mt-3 space-y-2">
-              <p className="text-xs opacity-55">
-                PNG is lossless — export quality is always 100%.
-              </p>
-              <label className="flex items-start gap-2.5 text-sm">
-                <input
-                  id="transparent-background-toggle"
-                  type="checkbox"
-                  checked={config.transparentBackground}
-                  onChange={(e) =>
-                    updateConfig({
-                      transparentBackground: e.target.checked,
-                    })
-                  }
-                  className="mt-0.5 h-4 w-4 accent-[color:var(--theme-accent)]"
-                />
-                <span>
-                  Transparent background
-                  <span className="block text-xs opacity-50">
-                    Keep transparency around your collage. JPEG exports flatten
-                    transparency onto white.
-                  </span>
+            <p className="mt-3 text-xs opacity-55">
+              PNG is lossless — export quality is always 100%.
+            </p>
+          )}
+
+          {config.outputFormat !== "jpeg" && (
+            <label className="mt-3 flex items-start gap-2.5 text-sm">
+              <input
+                id="transparent-background-toggle"
+                type="checkbox"
+                checked={config.transparentBackground}
+                onChange={(e) =>
+                  updateConfig({
+                    transparentBackground: e.target.checked,
+                  })
+                }
+                className="mt-0.5 h-4 w-4 accent-[color:var(--theme-accent)]"
+              />
+              <span>
+                Transparent background
+                <span className="block text-xs opacity-50">
+                  Keep transparency around your collage. JPEG exports flatten
+                  transparency onto white.
                 </span>
-              </label>
-            </div>
+              </span>
+            </label>
           )}
         </div>
 
@@ -481,7 +572,9 @@ export function ExportStep({
               <dd className="mt-0.5 font-medium">
                 {config.outputFormat === "jpeg"
                   ? `${config.exportQuality}% JPEG`
-                  : "100% lossless PNG"}
+                  : config.outputFormat === "webp"
+                    ? `${config.exportQuality}% WebP`
+                    : "100% lossless PNG"}
               </dd>
             </div>
             <div>
@@ -507,11 +600,12 @@ export function ExportStep({
               <p className="text-sm opacity-80">
                 {imageCount} {imageCount === 1 ? "photo" : "photos"} · {canvasW}{" "}
                 × {canvasH} px · {config.outputFormat.toUpperCase()}
-                {config.outputFormat === "jpeg"
+                {hasLossyQuality
                   ? ` · quality ${config.exportQuality}%`
-                  : config.transparentBackground
-                    ? " · transparent"
-                    : ""}
+                  : ""}
+                {config.outputFormat !== "jpeg" && config.transparentBackground
+                  ? " · transparent"
+                  : ""}
               </p>
               {imageCount < 2 && (
                 <p className="mt-1 text-xs text-amber-500">
@@ -551,6 +645,13 @@ export function ExportStep({
                   style={{ width: `${Math.max(4, progress)}%` }}
                 />
               </div>
+              <button
+                type="button"
+                onClick={onCancelExport}
+                className={`${secondaryButtonClass} mt-2`}
+              >
+                Cancel export
+              </button>
             </div>
           )}
 
@@ -558,19 +659,43 @@ export function ExportStep({
             <div
               role="status"
               aria-label="Export success"
-              className="flex items-start gap-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-700 dark:text-emerald-400"
+              className="flex flex-col gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-700 dark:text-emerald-400"
             >
-              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-xs">
-                ✓
-              </span>
-              <div className="min-w-0">
-                <p className="font-medium">Download complete</p>
-                <p className="mt-0.5 break-all text-xs opacity-80">
-                  {lastExport.filename} · {lastExport.width} ×{" "}
-                  {lastExport.height} px ·{" "}
-                  {formatFileSize(lastExport.bytes)}
-                </p>
+              <div className="flex items-start gap-2.5">
+                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-xs">
+                  ✓
+                </span>
+                <div className="min-w-0">
+                  <p className="font-medium">Download complete</p>
+                  <p className="mt-0.5 break-all text-xs opacity-80">
+                    {lastExport.filename} · {lastExport.width} ×{" "}
+                    {lastExport.height} px ·{" "}
+                    {formatFileSize(lastExport.bytes)}
+                  </p>
+                </div>
               </div>
+              {(canShare || canCopy) && (
+                <div className="flex flex-wrap gap-2">
+                  {canShare && (
+                    <button
+                      type="button"
+                      onClick={() => void handleShare()}
+                      className={`${secondaryButtonClass} text-xs`}
+                    >
+                      Share…
+                    </button>
+                  )}
+                  {canCopy && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy()}
+                      className={`${secondaryButtonClass} text-xs`}
+                    >
+                      Copy image
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

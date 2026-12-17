@@ -1,5 +1,25 @@
 import { createCanvas, get2dContext } from "./canvas-utils";
 
+const HEIC_EXTENSION_RE = /\.(heic|heif)$/i;
+const HEIC_MIME_TYPES = new Set([
+  "image/heic",
+  "image/heif",
+  "image/heic-sequence",
+  "image/heif-sequence",
+]);
+
+/**
+ * Detect HEIC/HEIF uploads so we can explain browser decoding limits instead
+ * of showing a generic "could not read image" error.
+ */
+export function isHeicFile(file: {
+  name: string;
+  type?: string;
+}): boolean {
+  if (file.type && HEIC_MIME_TYPES.has(file.type.toLowerCase())) return true;
+  return HEIC_EXTENSION_RE.test(file.name);
+}
+
 /**
  * Choose a working-source resolution cap based on how many photos the project
  * will hold. Each photo occupies roughly one slot of the final collage, so

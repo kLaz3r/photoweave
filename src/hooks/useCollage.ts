@@ -9,13 +9,18 @@ import type {
   ExportResult,
   ImageBlock,
   ImageCrop,
+  ImageRotation,
   LoadedImage,
+  OutputFormat,
 } from "~/lib/collage/config";
 import { DEFAULT_COLLAGE_CONFIG } from "~/lib/collage/config";
-import { formatFileSize } from "~/lib/collage/export-options";
+import {
+  extensionForFormat,
+  formatFileSize,
+  sanitizeExportFilename,
+} from "~/lib/collage/export-options";
 import {
   clearFaceDetectionCache,
-  generatePreview,
 } from "~/lib/collage/collage-generator";
 import {
   clampCrop,
@@ -25,10 +30,12 @@ import {
   computeScaledDimensions,
   createThumbnailBlob,
   getMaxSourceDimension,
+  isHeicFile,
 } from "~/lib/collage/upload-utils";
 import { createCanvas, get2dContext } from "~/lib/collage/canvas-utils";
 import {
   generateCollageWithWorker,
+  generatePreviewWithWorker,
   downloadCanvas,
 } from "~/lib/collage/worker-bridge";
 import {
@@ -40,12 +47,27 @@ import {
   isExportSizeTooLarge,
 } from "~/lib/collage/dimensions";
 import { colorHasAlpha } from "~/lib/collage/color-utils";
+import {
+  downloadProjectJson,
+  loadProjectFromDb,
+  normalizeConfig,
+  projectFromJson,
+  projectToJson,
+  saveProjectToDb,
+  type CollageProject,
+} from "~/lib/collage/project-store";
 import toast from "react-hot-toast";
 import { useUndoRedo } from "~/hooks/useUndoRedo";
 
 interface CollageState {
   images: LoadedImage[];
   config: CollageConfig;
+}
+
+interface LoadImageMetadata {
+  rotation?: ImageRotation;
+  crop?: ImageCrop;
+  caption?: string;
 }
 
 let imageIdCounter = 0;
@@ -55,6 +77,10 @@ function createImageId(): string {
     return crypto.randomUUID();
   }
   return `img-${Date.now()}-${imageIdCounter++}`;
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
 }
 
 export function useCollage() {
@@ -72,13 +98,15 @@ export function useCollage() {
     completed: number;
     total: number;
   } | null>(null);
-  const [previewNonce, setPreviewNonce] = useState(0);
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewTokenRef = useRef(0);
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const isGeneratingRef = useRef(false);
 
-  // Every decoded bitmap is tracked so it can be released on unmount, while
-  // undo/redo snapshots safely keep using live bitmaps.
-  const trackedBitmapsRef = useRef<Set<ImageBitmap>>(new Set());
+  // Every decoded bitmap is tracked (keyed by image id) so it can be released
+  // once no current state or undo/redo snapshot references it anymore.
+  const trackedBitmapsRef = useRef<Map<string, ImageBitmap>>(new Map());
   const mountedRef = useRef(true);
 
   const stateRef = useRef<CollageState>({
@@ -100,7 +128,9 @@ export function useCollage() {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
       tokenRef.current++;
-      for (const bitmap of tracked) {
+      previewAbortRef.current?.abort();
+      exportAbortRef.current?.abort();
+      for (const bitmap of tracked.values()) {
         try {
           bitmap.close();
         } catch {
@@ -115,10 +145,12 @@ export function useCollage() {
   const {
     canUndo,
     canRedo,
+    historyVersion,
     pushConfigChange,
     pushAction,
     undo,
     redo,
+    getSnapshots,
   } = useUndoRedo<CollageState>({
     maxHistory: 50,
     debounceMs: 500,
@@ -154,10 +186,36 @@ export function useCollage() {
     stateRef.current = { images, config };
   }, [images, config]);
 
+  // Close bitmaps that are no longer referenced by current state or history
+  // snapshots (including those evicted by maxHistory) and evict their faces.
+  useEffect(() => {
+    const liveIds = new Set<string>();
+    for (const img of stateRef.current.images) liveIds.add(img.id);
+    for (const img of images) liveIds.add(img.id);
+    for (const snapshot of getSnapshots()) {
+      for (const img of snapshot.images) liveIds.add(img.id);
+    }
+    const removedIds: string[] = [];
+    for (const [id, bitmap] of trackedBitmapsRef.current) {
+      if (liveIds.has(id)) continue;
+      try {
+        bitmap.close();
+      } catch {
+        // Already closed.
+      }
+      trackedBitmapsRef.current.delete(id);
+      removedIds.push(id);
+    }
+    if (removedIds.length > 0) {
+      clearFaceDetectionCache(removedIds);
+    }
+  }, [images, historyVersion, getSnapshots]);
+
   // Derive grid optimization info
   const [gridInfo, setGridInfo] = useState<GridInfo | null>(null);
 
-  // Debounced preview generation (300ms)
+  // Debounced preview generation (300ms), rendered off the main thread when
+  // OffscreenCanvas/workers are available.
   useEffect(() => {
     const token = ++previewTokenRef.current;
 
@@ -165,6 +223,8 @@ export function useCollage() {
       clearTimeout(previewTimerRef.current);
       previewTimerRef.current = null;
     }
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
 
     if (images.length < 2) {
       setPreviewCanvas(null);
@@ -175,20 +235,44 @@ export function useCollage() {
 
     previewTimerRef.current = setTimeout(() => {
       previewTimerRef.current = null;
+      const controller = new AbortController();
+      previewAbortRef.current = controller;
       setIsPreviewLoading(true);
       void (async () => {
         try {
-          const { canvas, blocks } = await generatePreview(images, config);
+          const { bitmap, blocks } = await generatePreviewWithWorker(
+            images,
+            config,
+            controller.signal,
+          );
+          if (token !== previewTokenRef.current || controller.signal.aborted) {
+            bitmap.close();
+            return;
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            bitmap.close();
+            throw new Error("Could not create preview canvas");
+          }
+          ctx.drawImage(bitmap, 0, 0);
+          bitmap.close();
           if (token !== previewTokenRef.current) return;
           setPreviewCanvas(canvas);
           setPreviewBlocks(blocks);
         } catch (err) {
+          if (controller.signal.aborted || isAbortError(err)) return;
           if (token !== previewTokenRef.current) return;
           console.error("Preview failed:", err);
           toast.error(
             "Failed to generate preview. Try adjusting your settings.",
           );
         } finally {
+          if (previewAbortRef.current === controller) {
+            previewAbortRef.current = null;
+          }
           if (token === previewTokenRef.current) {
             setIsPreviewLoading(false);
           }
@@ -201,8 +285,10 @@ export function useCollage() {
         clearTimeout(previewTimerRef.current);
         previewTimerRef.current = null;
       }
+      previewAbortRef.current?.abort();
+      previewAbortRef.current = null;
     };
-  }, [images, config, previewNonce]);
+  }, [images, config]);
 
   // Update grid info when relevant params change
   useEffect(() => {
@@ -211,129 +297,164 @@ export function useCollage() {
       return;
     }
     const { w, h } = effectiveDimensions(config);
-    setGridInfo(
-      calculateOptimalGrid(images.length, w, h, config.spacing),
-    );
+    setGridInfo(calculateOptimalGrid(images.length, w, h, config.spacing));
   }, [images.length, config]);
 
-  const loadFiles = useCallback(async (files: File[]): Promise<LoadedImage[]> => {
-    if (files.length === 0) return [];
+  const loadFiles = useCallback(
+    async (
+      files: File[],
+      metadata?: Array<LoadImageMetadata | undefined>,
+    ): Promise<LoadedImage[]> => {
+      if (files.length === 0) return [];
 
-    const totalAfter = stateRef.current.images.length + files.length;
-    const maxSourceDim = getMaxSourceDimension(totalAfter);
-    const results = new Array<LoadedImage | null>(files.length).fill(null);
-    let completed = 0;
-    let failed = 0;
-    let nextIndex = 0;
+      const totalAfter = stateRef.current.images.length + files.length;
+      const maxSourceDim = getMaxSourceDimension(totalAfter);
+      const results = new Array<LoadedImage | null>(files.length).fill(null);
+      let completed = 0;
+      let failedHeic = 0;
+      let failedOther = 0;
+      let nextIndex = 0;
 
-    setUploadProgress({ completed: 0, total: files.length });
+      setUploadProgress({ completed: 0, total: files.length });
 
-    const processFile = async (file: File): Promise<LoadedImage> => {
-      let decoded = await createImageBitmap(file);
-      try {
-        const dims = computeScaledDimensions(
-          decoded.width,
-          decoded.height,
-          maxSourceDim,
-        );
-
-        if (dims.scaled) {
-          const canvas = createCanvas(dims.width, dims.height);
-          const ctx = get2dContext(canvas);
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = "high";
-          ctx.drawImage(decoded, 0, 0, dims.width, dims.height);
-          const scaledBitmap = await createImageBitmap(canvas);
-          decoded.close();
-          decoded = scaledBitmap;
-        }
-
-        const width = decoded.width;
-        const height = decoded.height;
-        if (width === 0 || height === 0) {
-          throw new Error(`Image has zero dimensions: ${file.name}`);
-        }
-
-        const thumbnailBlob = await createThumbnailBlob(decoded);
-        if (!mountedRef.current) {
-          decoded.close();
-          throw new Error("Component unmounted while loading images");
-        }
-        trackedBitmapsRef.current.add(decoded);
-
-        return {
-          id: createImageId(),
-          bitmap: decoded,
-          width,
-          height,
-          aspect: width / height,
-          file,
-          thumbnailBlob,
-        };
-      } catch (err) {
+      const processFile = async (
+        file: File,
+        index: number,
+      ): Promise<LoadedImage> => {
+        let decoded = await createImageBitmap(file);
         try {
-          decoded.close();
-        } catch {
-          // Already closed.
-        }
-        throw err;
-      }
-    };
+          const dims = computeScaledDimensions(
+            decoded.width,
+            decoded.height,
+            maxSourceDim,
+          );
 
-    const worker = async () => {
-      while (mountedRef.current) {
-        const index = nextIndex++;
-        if (index >= files.length) break;
-        const file = files[index]!;
-        try {
-          results[index] = await processFile(file);
+          if (dims.scaled) {
+            const canvas = createCanvas(dims.width, dims.height);
+            const ctx = get2dContext(canvas);
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = "high";
+            ctx.drawImage(decoded, 0, 0, dims.width, dims.height);
+            const scaledBitmap = await createImageBitmap(canvas);
+            decoded.close();
+            decoded = scaledBitmap;
+          }
+
+          const width = decoded.width;
+          const height = decoded.height;
+          if (width === 0 || height === 0) {
+            throw new Error(`Image has zero dimensions: ${file.name}`);
+          }
+
+          const thumbnailBlob = await createThumbnailBlob(decoded);
+          if (!mountedRef.current) {
+            decoded.close();
+            throw new Error("Component unmounted while loading images");
+          }
+          const id = createImageId();
+          trackedBitmapsRef.current.set(id, decoded);
+          const meta = metadata?.[index];
+
+          return {
+            id,
+            bitmap: decoded,
+            width,
+            height,
+            aspect: width / height,
+            file,
+            thumbnailBlob,
+            ...(meta?.rotation !== undefined
+              ? { rotation: normalizeRotation(meta.rotation) }
+              : {}),
+            ...(meta?.crop ? { crop: clampCrop(meta.crop) } : {}),
+            ...(meta?.caption ? { caption: meta.caption } : {}),
+          };
         } catch (err) {
-          failed++;
+          try {
+            decoded.close();
+          } catch {
+            // Already closed.
+          }
+          throw err;
+        }
+      };
+
+      const worker = async () => {
+        while (mountedRef.current) {
+          const index = nextIndex++;
+          if (index >= files.length) break;
+          const file = files[index]!;
+          try {
+            results[index] = await processFile(file, index);
+          } catch (err) {
+            if (isHeicFile(file)) {
+              failedHeic++;
+            } else {
+              failedOther++;
+            }
+            if (mountedRef.current) {
+              console.error("Failed to decode image:", file.name, err);
+            }
+          }
+          completed++;
           if (mountedRef.current) {
-            console.error("Failed to decode image:", file.name, err);
+            setUploadProgress({ completed, total: files.length });
           }
         }
-        completed++;
-        if (mountedRef.current) {
-          setUploadProgress({ completed, total: files.length });
-        }
+      };
+
+      try {
+        const concurrency = Math.min(2, files.length);
+        await Promise.all(
+          Array.from({ length: concurrency }, () => worker()),
+        );
+      } finally {
+        if (mountedRef.current) setUploadProgress(null);
       }
-    };
 
-    try {
-      const concurrency = Math.min(2, files.length);
-      await Promise.all(
-        Array.from({ length: concurrency }, () => worker()),
+      const loaded = results.filter(
+        (item): item is LoadedImage => item !== null,
       );
-    } finally {
-      if (mountedRef.current) setUploadProgress(null);
-    }
 
-    const loaded = results.filter(
-      (item): item is LoadedImage => item !== null,
-    );
-
-    if (!mountedRef.current) {
-      for (const item of loaded) {
-        try {
-          item.bitmap.close();
-        } catch {
-          // Already closed.
+      if (!mountedRef.current) {
+        for (const item of loaded) {
+          try {
+            item.bitmap.close();
+          } catch {
+            // Already closed.
+          }
+          trackedBitmapsRef.current.delete(item.id);
         }
+        return [];
       }
-      return [];
-    }
 
-    if (failed > 0) {
-      toast.error(
-        failed === 1
-          ? "One file could not be read as an image and was skipped. Check that your browser supports its format (HEIC support varies)."
-          : `${failed} files could not be read as images and were skipped. Check that your browser supports their formats (HEIC support varies).`,
-      );
-    }
+      if (failedHeic > 0 && failedOther === 0) {
+        toast.error(
+          `${
+            failedHeic === 1
+              ? "1 HEIC/HEIF photo could not be decoded by this browser and was"
+              : `${failedHeic} HEIC/HEIF photos could not be decoded by this browser and were`
+          } skipped. Convert them to JPG/PNG or set iPhone Camera to “Most Compatible” and try again.`,
+        );
+      } else if (failedHeic + failedOther > 0) {
+        const total = failedHeic + failedOther;
+        const base =
+          total === 1
+            ? "1 file could not be read as an image"
+            : `${total} files could not be read as images`;
+        const heicNote =
+          failedHeic > 0
+            ? ` (${failedHeic} HEIC/HEIF — convert to JPG if needed)`
+            : "";
+        toast.error(
+          `${base} and ${total === 1 ? "was" : "were"} skipped${heicNote}.`,
+        );
+      }
 
-    return loaded;
-  }, []);
+      return loaded;
+    },
+    [],
+  );
 
   const addImages = useCallback(
     async (files: File[]) => {
@@ -493,14 +614,148 @@ export function useCollage() {
     [pushConfigChange],
   );
 
-  const refreshPreview = useCallback(() => {
-    setPreviewNonce((n) => n + 1);
+  /** Build a portable snapshot of the current collage and photos. */
+  const buildProject = useCallback((): CollageProject => {
+    const current = stateRef.current;
+    return {
+      version: 1,
+      savedAt: Date.now(),
+      config: current.config,
+      images: current.images.map((img) => ({
+        id: img.id,
+        name: img.file.name,
+        type: img.file.type,
+        lastModified: img.file.lastModified,
+        blob: img.file,
+        rotation: img.rotation,
+        crop: img.crop,
+        caption: img.caption,
+      })),
+    };
+  }, []);
+
+  const hydrateProject = useCallback(
+    async (project: CollageProject) => {
+      const files = project.images.map((image) => {
+        const type = image.type || "application/octet-stream";
+        return new File([image.blob], image.name, {
+          type,
+          lastModified: image.lastModified,
+        });
+      });
+      const metadata = project.images.map((image) => ({
+        rotation: image.rotation,
+        crop: image.crop,
+        caption: image.caption,
+      }));
+      const loaded = await loadFiles(files, metadata);
+      if (loaded.length === 0) {
+        throw new Error("None of the project photos could be loaded.");
+      }
+      const nextConfig = normalizeConfig(project.config);
+      let heroImageId: string | null = null;
+      if (nextConfig.heroImageId) {
+        const index = project.images.findIndex(
+          (image) => image.id === nextConfig.heroImageId,
+        );
+        if (index >= 0) {
+          heroImageId = loaded[index]?.id ?? null;
+        }
+      }
+      nextConfig.heroImageId = heroImageId;
+      pushAction(stateRef.current);
+      setImages(loaded);
+      setConfig(nextConfig);
+    },
+    [loadFiles, pushAction],
+  );
+
+  const saveProject = useCallback(async () => {
+    if (stateRef.current.images.length === 0) {
+      toast.error("Add some photos before saving a project.");
+      return;
+    }
+    try {
+      await saveProjectToDb(buildProject());
+      toast.success("Project saved locally in this browser.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Could not save the project.",
+      );
+    }
+  }, [buildProject]);
+
+  const openSavedProject = useCallback(async () => {
+    try {
+      const project = await loadProjectFromDb();
+      if (!project) {
+        toast.error("No saved project found on this device.");
+        return;
+      }
+      await hydrateProject(project);
+      toast.success(
+        `Opened saved project (${project.images.length} ${
+          project.images.length === 1 ? "photo" : "photos"
+        }).`,
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Could not open saved project.",
+      );
+    }
+  }, [hydrateProject]);
+
+  const exportProjectFile = useCallback(async () => {
+    if (stateRef.current.images.length === 0) {
+      toast.error("Add some photos before exporting a project file.");
+      return;
+    }
+    try {
+      const project = buildProject();
+      const json = await projectToJson(project);
+      const base = sanitizeExportFilename(project.config.exportFilename);
+      downloadProjectJson(`${base}-project.json`, json);
+      toast.success("Project file downloaded.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Could not export the project file.",
+      );
+    }
+  }, [buildProject]);
+
+  const importProjectFile = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text();
+        const project = await projectFromJson(text);
+        await hydrateProject(project);
+        toast.success(
+          `Imported project (${project.images.length} ${
+            project.images.length === 1 ? "photo" : "photos"
+          }).`,
+        );
+      } catch (err) {
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : "Could not import the project file.",
+        );
+      }
+    },
+    [hydrateProject],
+  );
+
+  const cancelExport = useCallback(() => {
+    exportAbortRef.current?.abort();
   }, []);
 
   // Full-resolution export using Worker
   const exportCollage = useCallback(
-    async (outputFormat?: "jpeg" | "png") => {
+    async (outputFormat?: OutputFormat) => {
       if (images.length < 2) return;
+      if (isGeneratingRef.current) return;
 
       if (isExportSizeTooLarge(config)) {
         const { w, h } = effectiveDimensions(config);
@@ -511,9 +766,12 @@ export function useCollage() {
         return;
       }
 
+      isGeneratingRef.current = true;
       setIsGenerating(true);
       setProgress(0);
       setLastExport(null);
+      const controller = new AbortController();
+      exportAbortRef.current = controller;
 
       let bitmap: ImageBitmap | null = null;
       try {
@@ -521,8 +779,18 @@ export function useCollage() {
         bitmap = await generateCollageWithWorker(
           images,
           config,
-          setProgress,
+          (pct) => {
+            if (mountedRef.current) setProgress(pct);
+          },
+          { signal: controller.signal },
         );
+        if (controller.signal.aborted) {
+          bitmap.close();
+          bitmap = null;
+          const abortErr = new Error("Export cancelled");
+          abortErr.name = "AbortError";
+          throw abortErr;
+        }
 
         // Render to canvas for download
         const canvas = document.createElement("canvas");
@@ -546,10 +814,10 @@ export function useCollage() {
         bitmap.close();
         bitmap = null;
 
-        const ext = fmt === "png" ? ".png" : ".jpg";
-        const filename = `photoweave-collage${ext}`;
+        const base = sanitizeExportFilename(config.exportFilename);
+        const filename = `${base}${extensionForFormat(fmt)}`;
 
-        const bytes = await downloadCanvas(
+        const { bytes, blob } = await downloadCanvas(
           canvas,
           fmt,
           filename,
@@ -561,12 +829,17 @@ export function useCollage() {
           height: canvas.height,
           bytes,
           format: fmt,
+          blob,
         };
         setLastExport(result);
         toast.success(
           `Exported ${filename} · ${canvas.width} × ${canvas.height} px · ${formatFileSize(bytes)}`,
         );
       } catch (err) {
+        if (isAbortError(err)) {
+          toast("Export cancelled");
+          return;
+        }
         console.error("Export failed:", err);
         toast.error(
           err instanceof Error
@@ -575,7 +848,11 @@ export function useCollage() {
         );
       } finally {
         bitmap?.close();
-        setIsGenerating(false);
+        if (exportAbortRef.current === controller) {
+          exportAbortRef.current = null;
+        }
+        isGeneratingRef.current = false;
+        if (mountedRef.current) setIsGenerating(false);
       }
     },
     [images, config],
@@ -606,7 +883,11 @@ export function useCollage() {
     sortImagesChronologically,
     clearImages,
     exportCollage,
-    refreshPreview,
+    cancelExport,
+    saveProject,
+    openSavedProject,
+    exportProjectFile,
+    importProjectFile,
     undo: handleUndo,
     redo: handleRedo,
     canUndo,

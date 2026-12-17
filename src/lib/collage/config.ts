@@ -7,7 +7,7 @@ export type LayoutStyle =
   | "scrapbook"
   | "editorial"
   | "heart";
-export type OutputFormat = "jpeg" | "png";
+export type OutputFormat = "jpeg" | "png" | "webp";
 export type DimensionMode = "px" | "mm";
 export type BackgroundTexture = "none" | "paper" | "dots" | "grid";
 export type SlotStyle = "photo" | "polaroid" | "film";
@@ -42,10 +42,12 @@ export interface CollageConfig {
   borderColor: string;
   cornerRadius: number; // 0–100 relative corner rounding
   outputFormat: OutputFormat;
-  /** JPEG quality 50–100 (PNG is always lossless). */
+  /** JPEG/WebP quality 50–100 (PNG is always lossless). */
   exportQuality: number;
-  /** Export PNG with a transparent canvas background. */
+  /** Export PNG/WebP with a transparent canvas background. */
   transparentBackground: boolean;
+  /** Base filename (without extension) used for downloads and shares. */
+  exportFilename: string;
   faceAwareCropping: boolean;
   faceMargin: number; // 0–0.3, default 0.08
   pretrimBorders: boolean;
@@ -69,6 +71,8 @@ export interface ExportResult {
   height: number;
   bytes: number;
   format: OutputFormat;
+  /** Encoded image blob, kept for sharing/copying without re-rendering. */
+  blob: Blob;
 }
 
 export interface ImageBlock {
@@ -131,6 +135,7 @@ export const DEFAULT_COLLAGE_CONFIG: CollageConfig = {
   outputFormat: "jpeg",
   exportQuality: 90,
   transparentBackground: false,
+  exportFilename: "photoweave-collage",
   faceAwareCropping: false,
   faceMargin: 0.08,
   pretrimBorders: false,

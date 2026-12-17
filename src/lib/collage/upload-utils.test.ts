@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   computeScaledDimensions,
   getMaxSourceDimension,
+  isHeicFile,
 } from "./upload-utils";
 
 describe("upload memory helpers", () => {
@@ -36,5 +37,13 @@ describe("upload memory helpers", () => {
       height: 1000,
       scaled: true,
     });
+  });
+
+  it("detects HEIC/HEIF files by extension or MIME type", () => {
+    expect(isHeicFile({ name: "IMG_1234.HEIC", type: "" })).toBe(true);
+    expect(isHeicFile({ name: "photo.heif", type: "image/heif" })).toBe(true);
+    expect(isHeicFile({ name: "photo.jpg", type: "image/heic" })).toBe(true);
+    expect(isHeicFile({ name: "photo.jpg", type: "image/jpeg" })).toBe(false);
+    expect(isHeicFile({ name: "photo.png" })).toBe(false);
   });
 });

@@ -2,6 +2,7 @@ import "~/styles/globals.css";
 
 import AmbientBackground from "~/components/AmbientBackground";
 import Footer from "~/components/Footer";
+import { MotionProvider } from "~/components/MotionProvider";
 import Navbar from "~/components/Navbar";
 import ScrollProgressBar from "~/components/ScrollProgressBar";
 import ThemeInit from "~/components/ThemeInit";
@@ -142,7 +143,8 @@ const webApplicationJsonLd = {
     "25+ photo collage templates",
     "Face-aware cropping",
     "Photo rotation and manual cropping",
-    "Print-ready PNG and JPEG export",
+    "Print-ready PNG, JPEG and WebP export",
+    "Optional local project save in your browser",
     "Local, private in-browser processing",
     "No account required",
   ],
@@ -226,11 +228,13 @@ export default function RootLayout({
         <Toaster position="bottom-right" />
         <ThemeScript />
         <ThemeInit />
-        <AmbientBackground opacity={0.18} />
-        <ScrollProgressBar />
-        <Navbar />
-        {children}
-        <Footer />
+        <MotionProvider>
+          <AmbientBackground opacity={0.18} />
+          <ScrollProgressBar />
+          <Navbar />
+          {children}
+          <Footer />
+        </MotionProvider>
       </body>
     </html>
   );

@@ -2,7 +2,7 @@
 
 import { ImageUploader } from "./ImageUploader";
 import { StepIntro } from "./StepIntro";
-import { primaryButtonClass } from "./step-styles";
+import { primaryButtonClass, secondaryButtonClass } from "./step-styles";
 
 interface UploadStepProps {
   images: Array<{ previewUrl: string; id: string; size?: number }>;
@@ -14,6 +14,8 @@ interface UploadStepProps {
   onShuffle: () => void;
   onSortChronologically: () => void;
   onReorder: (from: number, to: number) => void;
+  onUseSamples: () => void;
+  samplesLoading?: boolean;
   onNext: () => void;
 }
 
@@ -27,6 +29,8 @@ export function UploadStep({
   onShuffle,
   onSortChronologically,
   onReorder,
+  onUseSamples,
+  samplesLoading = false,
   onNext,
 }: UploadStepProps) {
   const ready = images.length >= 2;
@@ -36,8 +40,22 @@ export function UploadStep({
       <StepIntro
         number="01"
         title="Upload photos"
-        description="Drag your photos here. JPG, PNG, WebP, HEIC and other supported formats."
+        description="Drag your photos here. JPG, PNG, WebP, GIF and BMP are supported; HEIC/HEIF depends on your browser."
       />
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-current/10 bg-white/[0.03] p-3 text-xs">
+        <span className="opacity-60">
+          Just exploring? Load a ready-made set of six sample photos.
+        </span>
+        <button
+          type="button"
+          onClick={onUseSamples}
+          disabled={samplesLoading}
+          className={`${secondaryButtonClass} text-xs disabled:opacity-50`}
+        >
+          {samplesLoading ? "Loading samples…" : "Try sample photos"}
+        </button>
+      </div>
 
       <ImageUploader
         images={images}

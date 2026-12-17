@@ -1,4 +1,4 @@
-import type { CollageConfig } from "./config";
+import type { CollageConfig, OutputFormat } from "./config";
 import { effectiveDimensions } from "./dimensions";
 
 export interface ExportPreset {
@@ -125,9 +125,34 @@ export function estimateExportFileSize(config: CollageConfig): number {
     return Math.round(pixels * bytesPerPixel);
   }
   const q = Math.max(0.5, Math.min(1, config.exportQuality / 100));
+  if (config.outputFormat === "webp") {
+    // WebP is typically ~25–35% smaller than JPEG at the same quality.
+    const bytesPerPixel = 0.09 + 0.62 * q * q;
+    return Math.round(pixels * bytesPerPixel);
+  }
   // JPEG: quality 90 ≈ 0.55 bytes/px, quality 50 ≈ 0.2, quality 100 ≈ 0.95.
   const bytesPerPixel = 0.12 + 0.92 * q * q;
   return Math.round(pixels * bytesPerPixel);
+}
+
+export function extensionForFormat(format: OutputFormat): string {
+  if (format === "png") return ".png";
+  if (format === "webp") return ".webp";
+  return ".jpg";
+}
+
+/** Strip path/extension characters and fall back to the default filename. */
+export function sanitizeExportFilename(raw: string | undefined | null): string {
+  const cleaned = (raw ?? "")
+    .trim()
+    .replace(/\.(jpe?g|png|webp)$/i, "")
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/^\.+|\.+$/g, "")
+    .trim()
+    .slice(0, 80)
+    .trim();
+  return cleaned || "photoweave-collage";
 }
 
 export function formatFileSize(bytes: number): string {

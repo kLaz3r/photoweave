@@ -136,12 +136,21 @@ async function getRawFaces(
 export async function prepareFaces(
   images: LoadedImage[],
   config: CollageConfig,
+  onProgress?: (completed: number, total: number) => void,
+  signal?: AbortSignal,
 ): Promise<Record<string, FaceDetection[]>> {
   const result: Record<string, FaceDetection[]> = {};
   if (!needsFaces(config) || typeof document === "undefined") return result;
 
-  for (const img of images) {
+  for (let i = 0; i < images.length; i++) {
+    if (signal?.aborted) {
+      const error = new Error("Render cancelled");
+      error.name = "AbortError";
+      throw error;
+    }
+    const img = images[i]!;
     result[img.id] = await getRawFaces(img);
+    onProgress?.(i + 1, images.length);
   }
   return result;
 }
@@ -894,37 +903,48 @@ export async function generateCollage(
 }
 
 export interface PreviewResult {
-  canvas: HTMLCanvasElement;
+  canvas: AnyCanvas;
   blocks: ImageBlock[];
 }
 
 /**
  * Generate a low-res preview collage (max 500px on longest edge).
- * Always returns HTMLCanvasElement plus layout blocks for interactive overlays.
+ * Works on both the main thread and inside a Web Worker.
  */
 export async function generatePreview(
   images: LoadedImage[],
   config: CollageConfig,
   onProgress?: (pct: number) => void,
+  knownFaces?: Record<string, FaceDetection[]>,
 ): Promise<PreviewResult> {
   const dims = effectiveDimensions(config);
   const { w, h } = previewDimensions(dims.w, dims.h);
 
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.min(20000, w));
-  canvas.height = Math.max(1, Math.min(20000, h));
+  const canvas = createCanvas(
+    Math.max(1, Math.min(20000, w)),
+    Math.max(1, Math.min(20000, h)),
+  );
 
   const { blocks } = await compositeOntoCanvas(
     canvas,
     images,
     config,
-    undefined,
+    knownFaces,
     onProgress,
   );
   return { canvas, blocks };
 }
 
-/** Clear cached face detections (e.g. when all images are removed). */
-export function clearFaceDetectionCache(): void {
-  rawFaceCache.clear();
+/**
+ * Clear cached face detections. Pass specific image ids to evict just those
+ * entries, or omit to clear everything.
+ */
+export function clearFaceDetectionCache(ids?: Iterable<string>): void {
+  if (!ids) {
+    rawFaceCache.clear();
+    return;
+  }
+  for (const id of ids) {
+    rawFaceCache.delete(id);
+  }
 }
