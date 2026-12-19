@@ -6,8 +6,10 @@ const chromiumExecutable = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
 
 export default defineConfig({
   testDir: "./e2e",
-  timeout: 60_000,
+  timeout: 90_000,
   fullyParallel: false,
+  // Single worker in CI avoids CPU contention on slower WebKit runs.
+  workers: process.env.CI ? 1 : undefined,
   retries: process.env.CI ? 1 : 0,
   reporter: "list",
   use: {
@@ -28,6 +30,14 @@ export default defineConfig({
             }
           : {}),
       },
+    },
+    {
+      name: "firefox",
+      use: { ...devices["Desktop Firefox"] },
+    },
+    {
+      name: "webkit",
+      use: { ...devices["Desktop Safari"] },
     },
   ],
   webServer: process.env.PLAYWRIGHT_BASE_URL

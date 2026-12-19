@@ -1,12 +1,7 @@
 /** @type {import("next").NextConfig} */
 const config = {
   experimental: {
-    optimizePackageImports: [
-      "motion",
-      "react-icons",
-      "react-dropzone",
-      "@radix-ui/react-accordion",
-    ],
+    optimizePackageImports: ["motion", "react-icons", "react-dropzone"],
   },
   images: {
     formats: ["image/avif", "image/webp"],

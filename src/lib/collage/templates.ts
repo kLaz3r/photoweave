@@ -21,7 +21,7 @@ export const TEMPLATE_CATEGORIES: ReadonlyArray<{
   { id: "events", label: "Events & Occasions" },
 ];
 
-export interface TemplateFeatures {
+interface TemplateFeatures {
   border?: boolean;
   cornerRadius?: boolean;
   shadow?: boolean;

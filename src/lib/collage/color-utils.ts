@@ -5,7 +5,7 @@ export interface RGBA {
   a: number;
 }
 
-export const HEX_COLOR_RE = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const HEX_COLOR_RE = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 
 /** Returns true for #RRGGBB or #RRGGBBAA strings. */
 export function isValidHexColor(value: string): boolean {

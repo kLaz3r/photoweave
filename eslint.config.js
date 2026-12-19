@@ -7,7 +7,7 @@ const compat = new FlatCompat({
 
 export default tseslint.config(
   {
-    ignores: [".next", "public"],
+    ignores: [".next", "public", "next-env.d.ts"],
   },
   ...compat.extends("next/core-web-vitals"),
   {

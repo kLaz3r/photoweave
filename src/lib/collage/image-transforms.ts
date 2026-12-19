@@ -40,7 +40,7 @@ export function getImageCrop(img: Pick<LoadedImage, "crop">): ImageCrop {
   return clampCrop(img.crop ?? DEFAULT_IMAGE_CROP);
 }
 
-export function isDefaultCrop(crop: ImageCrop): boolean {
+function isDefaultCrop(crop: ImageCrop): boolean {
   const clamped = clampCrop(crop);
   return (
     clamped.zoom <= 1.0001 &&

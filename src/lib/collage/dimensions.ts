@@ -19,7 +19,7 @@ export function effectiveDimensions(config: CollageConfig): {
  * Mobile Safari caps canvas area well below desktop browsers; 60 MP keeps
  * print presets usable while avoiding guaranteed out-of-memory failures.
  */
-export const MAX_EXPORT_PIXELS = 60_000_000;
+const MAX_EXPORT_PIXELS = 60_000_000;
 
 export function isExportSizeTooLarge(config: CollageConfig): boolean {
   const { w, h } = effectiveDimensions(config);

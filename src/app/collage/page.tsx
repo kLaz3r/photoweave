@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import type { CollageConfig } from "~/lib/collage/config";
@@ -8,15 +9,39 @@ import { shouldIgnoreHistoryShortcut } from "~/lib/keyboard";
 import { useCollage } from "~/hooks/useCollage";
 import { useFaceDetector } from "~/hooks/useFaceDetector";
 import { CollageCanvas } from "~/components/collage/CollageCanvas";
-import { CropDialog } from "~/components/collage/CropDialog";
 import {
   EditorStepper,
   type EditorStep,
 } from "~/components/collage/EditorStepper";
 import { UploadStep } from "~/components/collage/UploadStep";
-import { LayoutStep } from "~/components/collage/LayoutStep";
-import { CustomizeStep } from "~/components/collage/CustomizeStep";
-import { ExportStep } from "~/components/collage/ExportStep";
+
+function StepLoading({ label }: { label: string }) {
+  return (
+    <div className="flex min-h-40 items-center justify-center rounded-2xl border border-current/10 p-6 text-sm opacity-60">
+      {label}
+    </div>
+  );
+}
+
+// Steps beyond upload are loaded on demand so the first paint stays light.
+const LayoutStep = dynamic(
+  () =>
+    import("~/components/collage/LayoutStep").then((m) => m.LayoutStep),
+  { ssr: false, loading: () => <StepLoading label="Loading layouts…" /> },
+);
+const CustomizeStep = dynamic(
+  () =>
+    import("~/components/collage/CustomizeStep").then((m) => m.CustomizeStep),
+  { ssr: false, loading: () => <StepLoading label="Loading customization…" /> },
+);
+const ExportStep = dynamic(
+  () => import("~/components/collage/ExportStep").then((m) => m.ExportStep),
+  { ssr: false, loading: () => <StepLoading label="Loading export options…" /> },
+);
+const CropDialog = dynamic(
+  () => import("~/components/collage/CropDialog").then((m) => m.CropDialog),
+  { ssr: false },
+);
 
 const TOOLBAR_BUTTON_CLASS =
   "rounded-full border border-current/20 px-3 py-1.5 text-xs transition hover:bg-white/5 disabled:opacity-30";
@@ -58,6 +83,7 @@ export default function CollagePage() {
     lastExport,
     uploadProgress,
     gridInfo,
+    hasUnsavedChanges,
     addImages,
     replaceImages,
     removeImage,
@@ -274,16 +300,16 @@ export default function CollagePage() {
     [reorderImages],
   );
 
-  // Warn before refreshing or closing while an unsaved collage is open.
+  // Warn before refreshing or closing while there are unsaved changes.
   useEffect(() => {
-    if (images.length === 0) return;
+    if (images.length === 0 || !hasUnsavedChanges) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [images.length]);
+  }, [images.length, hasUnsavedChanges]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -360,6 +386,11 @@ export default function CollagePage() {
         <div className="mb-5 flex flex-wrap items-center gap-2">
           <span className="mr-auto text-xs opacity-50">
             Project — saved locally on this device, never uploaded
+            {hasUnsavedChanges && images.length > 0 && (
+              <span className="ml-2 text-[color:var(--theme-accent)]">
+                • Unsaved changes
+              </span>
+            )}
           </span>
           <button
             type="button"

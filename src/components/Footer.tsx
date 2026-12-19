@@ -32,6 +32,20 @@ export default function Footer() {
         <div className="text-center text-lg md:text-right">
           <div>© Copyright {year} Stefan Nasturas.</div>
           <div>All rights reserved.</div>
+          <div className="mt-1 flex justify-center gap-4 text-sm md:justify-end">
+            <Link
+              href="/privacy"
+              className="opacity-70 transition hover:opacity-100 hover:underline"
+            >
+              Privacy
+            </Link>
+            <Link
+              href="/terms"
+              className="opacity-70 transition hover:opacity-100 hover:underline"
+            >
+              Terms
+            </Link>
+          </div>
         </div>
       </div>
     </footer>

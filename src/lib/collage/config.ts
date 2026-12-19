@@ -8,7 +8,7 @@ export type LayoutStyle =
   | "editorial"
   | "heart";
 export type OutputFormat = "jpeg" | "png" | "webp";
-export type DimensionMode = "px" | "mm";
+type DimensionMode = "px" | "mm";
 export type BackgroundTexture = "none" | "paper" | "dots" | "grid";
 export type SlotStyle = "photo" | "polaroid" | "film";
 

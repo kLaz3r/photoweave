@@ -1,0 +1,5 @@
+{
+  "entry": ["e2e/**/*.spec.ts", "playwright.config.ts", "public/sw.js"],
+  "ignore": ["public/mediapipe/**"],
+  "ignoreDependencies": ["eslint-config-next"]
+}

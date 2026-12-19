@@ -62,11 +62,3 @@ export const useThemeStore = create<ThemeState>()(
   ),
 );
 
-export function initializeTheme(): void {
-  // Delegate to the store's initialize to keep logic in one place
-  try {
-    useThemeStore.getState().initialize();
-  } catch {
-    // no-op on server or if store not ready
-  }
-}

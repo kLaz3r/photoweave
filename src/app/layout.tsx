@@ -5,12 +5,12 @@ import Footer from "~/components/Footer";
 import { MotionProvider } from "~/components/MotionProvider";
 import Navbar from "~/components/Navbar";
 import ScrollProgressBar from "~/components/ScrollProgressBar";
+import ServiceWorkerRegistrar from "~/components/ServiceWorkerRegistrar";
 import ThemeInit from "~/components/ThemeInit";
 import ThemeScript from "~/components/ThemeScript";
 import { Toaster } from "react-hot-toast";
 
 import { type Metadata, type Viewport } from "next";
-import Script from "next/script";
 
 import { Bricolage_Grotesque, Righteous } from "next/font/google";
 import {
@@ -145,6 +145,7 @@ const webApplicationJsonLd = {
     "Photo rotation and manual cropping",
     "Print-ready PNG, JPEG and WebP export",
     "Optional local project save in your browser",
+    "Offline-capable after first visit",
     "Local, private in-browser processing",
     "No account required",
   ],
@@ -184,35 +185,26 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <head>
-        <meta name="google-adsense-account" content="ca-pub-9630512481401787" />
-        <Script
-          id="schema-org-organization"
+        <script
           type="application/ld+json"
-          strategy="beforeInteractive"
           dangerouslySetInnerHTML={{
             __html: JSON.stringify(organizationJsonLd),
           }}
         />
-        <Script
-          id="schema-org-website"
+        <script
           type="application/ld+json"
-          strategy="beforeInteractive"
           dangerouslySetInnerHTML={{
             __html: JSON.stringify(websiteJsonLd),
           }}
         />
-        <Script
-          id="schema-org-webapplication"
+        <script
           type="application/ld+json"
-          strategy="beforeInteractive"
           dangerouslySetInnerHTML={{
             __html: JSON.stringify(webApplicationJsonLd),
           }}
         />
-        <Script
-          id="schema-org-faq"
+        <script
           type="application/ld+json"
-          strategy="beforeInteractive"
           dangerouslySetInnerHTML={{
             __html: JSON.stringify(faqJsonLd),
           }}
@@ -226,6 +218,7 @@ export default function RootLayout({
           Skip to content
         </a>
         <Toaster position="bottom-right" />
+        <ServiceWorkerRegistrar />
         <ThemeScript />
         <ThemeInit />
         <MotionProvider>

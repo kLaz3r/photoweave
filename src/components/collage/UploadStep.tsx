@@ -43,6 +43,14 @@ export function UploadStep({
         description="Drag your photos here. JPG, PNG, WebP, GIF and BMP are supported; HEIC/HEIF depends on your browser."
       />
 
+      <p className="mb-4 text-xs leading-relaxed opacity-55">
+        Photos stay on your device and are automatically downscaled to a
+        working resolution (up to 3000 px on the longest edge for small sets,
+        lower for large batches) to keep memory use in check. Using many
+        high-resolution photos or very large export sizes uses more memory;
+        if the browser struggles, try fewer photos or a smaller export size.
+      </p>
+
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-current/10 bg-white/[0.03] p-3 text-xs">
         <span className="opacity-60">
           Just exploring? Load a ready-made set of six sample photos.

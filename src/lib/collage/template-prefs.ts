@@ -12,9 +12,9 @@ export interface TemplatePrefs {
   stylePresets: StylePreset[];
 }
 
-export const TEMPLATE_PREFS_STORAGE_KEY = "photoweave.template-prefs.v1";
+const TEMPLATE_PREFS_STORAGE_KEY = "photoweave.template-prefs.v1";
 export const MAX_RECENTS = 8;
-export const MAX_STYLE_PRESETS = 20;
+const MAX_STYLE_PRESETS = 20;
 
 export const EMPTY_TEMPLATE_PREFS: TemplatePrefs = {
   favorites: [],

@@ -10,7 +10,7 @@ import type {
 import { DEFAULT_COLLAGE_CONFIG } from "./config";
 import { sanitizeExportFilename } from "./export-options";
 
-export interface ProjectImage {
+interface ProjectImage {
   id: string;
   name: string;
   type: string;
@@ -107,12 +107,39 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
+/**
+ * Convert blobs to plain ArrayBuffers before handing a project to IndexedDB.
+ * Some browsers (notably Safari/WebKit builds) fail to store Blob/File values
+ * in IndexedDB, while ArrayBuffers are reliably structured-cloneable.
+ */
+export async function projectToStored(project: CollageProject): Promise<unknown> {
+  const images = await Promise.all(
+    project.images.map(async (image) => ({
+      id: image.id,
+      name: image.name,
+      type: image.type || image.blob.type || "application/octet-stream",
+      lastModified: image.lastModified,
+      rotation: image.rotation,
+      crop: image.crop,
+      caption: image.caption,
+      data: await image.blob.arrayBuffer(),
+    })),
+  );
+  return {
+    version: 1,
+    savedAt: project.savedAt,
+    config: project.config,
+    images,
+  };
+}
+
 export async function saveProjectToDb(project: CollageProject): Promise<void> {
+  const stored = await projectToStored(project);
   const db = await openDb();
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, "readwrite");
-      tx.objectStore(STORE_NAME).put(project, SAVED_PROJECT_KEY);
+      tx.objectStore(STORE_NAME).put(stored, SAVED_PROJECT_KEY);
       tx.oncomplete = () => resolve();
       tx.onerror = () =>
         reject(tx.error ?? new Error("Could not save project locally."));
@@ -140,56 +167,31 @@ export async function loadProjectFromDb(): Promise<CollageProject | null> {
   }
 }
 
-export async function hasSavedProject(): Promise<boolean> {
-  try {
-    const db = await openDb();
-    try {
-      return await new Promise<boolean>((resolve) => {
-        const tx = db.transaction(STORE_NAME, "readonly");
-        const request = tx
-          .objectStore(STORE_NAME)
-          .count(SAVED_PROJECT_KEY);
-        request.onsuccess = () => resolve(request.result > 0);
-        request.onerror = () => resolve(false);
-      });
-    } finally {
-      db.close();
-    }
-  } catch {
-    return false;
-  }
-}
-
-export async function deleteSavedProject(): Promise<void> {
-  const db = await openDb();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      tx.objectStore(STORE_NAME).delete(SAVED_PROJECT_KEY);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error ?? new Error("Delete failed."));
-    });
-  } finally {
-    db.close();
-  }
-}
-
-function projectFromStored(value: unknown): CollageProject | null {
+export function projectFromStored(value: unknown): CollageProject | null {
   if (!isRecord(value)) return null;
   if (!Array.isArray(value.images)) return null;
   const images: ProjectImage[] = [];
   for (const item of value.images) {
     if (!isRecord(item)) continue;
     if (typeof item.id !== "string") continue;
-    if (!(item.blob instanceof Blob)) continue;
     if (typeof item.name !== "string") continue;
+    const legacyBlob = item.blob instanceof Blob ? item.blob : null;
+    const type =
+      typeof item.type === "string"
+        ? item.type
+        : (legacyBlob?.type ?? "application/octet-stream");
+    // New format stores an ArrayBuffer; older saved projects used a Blob.
+    const blob =
+      legacyBlob ??
+      (item.data instanceof ArrayBuffer ? new Blob([item.data], { type }) : null);
+    if (!blob) continue;
     images.push({
       id: item.id,
       name: item.name,
-      type: typeof item.type === "string" ? item.type : item.blob.type,
+      type,
       lastModified:
         typeof item.lastModified === "number" ? item.lastModified : Date.now(),
-      blob: item.blob,
+      blob,
       rotation: item.rotation as ImageRotation | undefined,
       crop: isRecord(item.crop) ? (item.crop as unknown as ImageCrop) : undefined,
       caption: typeof item.caption === "string" ? item.caption : undefined,

@@ -31,7 +31,7 @@ interface CollageCanvasProps {
   onRemoveImage?: (id: string) => void;
 }
 
-function PreviewBlock({
+const PreviewBlock = memo(function PreviewBlock({
   block,
   canvasWidth,
   canvasHeight,
@@ -157,7 +157,7 @@ function PreviewBlock({
       )}
     </div>
   );
-}
+});
 
 export const CollageCanvas = memo(function CollageCanvas({
   canvas,
@@ -277,6 +277,13 @@ export const CollageCanvas = memo(function CollageCanvas({
       // Fullscreen API may be unavailable (e.g. embedded contexts).
     }
   }, []);
+
+  const handleSelectBlock = useCallback(
+    (id: string) => {
+      onSelectImage?.(id);
+    },
+    [onSelectImage],
+  );
 
   const swapPhotos = useCallback(
     (from: number, to: number) => {
@@ -445,7 +452,7 @@ export const CollageCanvas = memo(function CollageCanvas({
                           photo={photo}
                           selected={selectedImageId === photo.id}
                           imageCount={images.length}
-                          onSelect={(id) => onSelectImage?.(id)}
+                          onSelect={handleSelectBlock}
                           onRemove={onRemoveImage}
                           onSwap={swapPhotos}
                         />

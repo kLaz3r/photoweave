@@ -34,17 +34,19 @@ export default function AboutPage() {
               <p className="text-lg leading-relaxed md:text-xl">
                 Everything is processed locally in your browser — your photos
                 are never uploaded to a server. Collages can be exported at full
-                resolution as JPEG or PNG, in pixel dimensions or print sizes in
-                millimetres at up to 300 DPI. The live preview is rendered at a
-                lower resolution for speed, so layout positions may differ
-                slightly from the final export due to rounding.
+                resolution as JPEG, PNG or WebP, in pixel dimensions or print
+                sizes in millimetres at up to 300 DPI. The live preview is
+                rendered at a lower resolution for speed, so layout positions
+                may differ slightly from the final export due to rounding.
+                After the first visit the app can also work offline.
               </p>
               <p className="text-lg leading-relaxed md:text-xl">
                 Face-aware cropping is optional. When enabled, it uses
                 MediaPipe&apos;s face detector to center faces when fitting
                 photos into the layout, falling back to standard center cropping
-                if no faces are found. The detector is loaded from a CDN on
-                first use and requires an internet connection and WebGL support.
+                if no faces are found. The self-hosted detector runtime is
+                loaded from this site only on first use, so no third-party
+                requests are made.
               </p>
               <p className="text-lg leading-relaxed md:text-xl">
                 Very large canvases above 60 megapixels are blocked from export
