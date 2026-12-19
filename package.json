@@ -38,7 +38,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "eslint": "^9.39.5",
-    "eslint-config-next": "^15.5.31",
+    "eslint-config-next": "^16.5.2",
     "knip": "^6.57.0",
     "playwright": "^1.55.0",
     "postcss": "^8.5.35",
